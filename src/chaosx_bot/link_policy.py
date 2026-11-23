@@ -23,6 +23,7 @@ from collections import deque
 from typing import Iterable
 
 from .resources import OFFICIAL_RESOURCES
+from .video_catalog import is_channel_video_url
 
 # How long a link counts as "already given" in a channel. Long enough to cover a conversation, short enough that
 # somebody asking again tomorrow gets the link.
@@ -91,7 +92,7 @@ def normalize_url(url: str) -> str:
 
 def is_official_url(url: str) -> bool:
     value = normalize_url(url)
-    return any(value.startswith(prefix) for prefix in _OFFICIAL_PREFIXES)
+    return any(value.startswith(prefix) for prefix in _OFFICIAL_PREFIXES) or is_channel_video_url(url)
 
 
 def urls_in(text: str) -> list[str]:

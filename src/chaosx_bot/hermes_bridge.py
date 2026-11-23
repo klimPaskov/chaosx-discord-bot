@@ -483,7 +483,7 @@ def build_public_prompt(
     addressed = ""
     if addressed_context.strip():
         addressed = f"\n{addressed_context.strip()}\n"
-    return f"{PUBLIC_ASK_BOUNDARY}{_emoji_guide()}\n{context}{user}{facts}{users}{members}{referenced}{memory}{conversation}{rules}{channels}{channel_feed}{web}{reference}{resources_block()}{addressed}\n\nCommunity user question:\n{user_request.strip()}\n"
+    return f"{PUBLIC_ASK_BOUNDARY}{_emoji_guide()}\n{context}{user}{facts}{users}{members}{referenced}{memory}{conversation}{rules}{channels}{channel_feed}{web}{reference}{resources_block(user_request)}{addressed}\n\nCommunity user question:\n{user_request.strip()}\n"
 
 
 def build_auto_scan_answer_prompt(*, user_message: str, guild_name: str | None, channel_name: str | None, reference_context: str, gate_reason: str, conversation_context: str = "", user_context: str = "", server_rules: str = "", server_channels: str = "", server_facts: str = "", known_users: str = "", server_members: str = "", referenced_users: str = "", web_context: str = "", model_name: str = "", cost_context: str = "", member_prefs: str = "") -> str:
@@ -499,7 +499,7 @@ def build_auto_scan_answer_prompt(*, user_message: str, guild_name: str | None, 
     web = ""
     if web_context.strip():
         web = f"\n{web_context.strip()}\n"
-    return f"{AUTO_SCAN_ANSWER_BOUNDARY}{_emoji_guide()}\n{context}{_user_block(user_context)}{_server_facts_block(server_facts)}{_known_users_block(known_users)}{_known_users_block(server_members)}{_known_users_block(referenced_users)}\n\nChaos Redux reference material for the model-generated answer (do not mention this material, notes, or that you reviewed it):\n{reference}{resources_block()}{_conversation_block(conversation_context)}{web}{_rules_block(server_rules)}{_channels_block(server_channels)}\n\nDiscord message to answer:\n{user_message.strip()}\n"
+    return f"{AUTO_SCAN_ANSWER_BOUNDARY}{_emoji_guide()}\n{context}{_user_block(user_context)}{_server_facts_block(server_facts)}{_known_users_block(known_users)}{_known_users_block(server_members)}{_known_users_block(referenced_users)}\n\nChaos Redux reference material for the model-generated answer (do not mention this material, notes, or that you reviewed it):\n{reference}{resources_block(user_message)}{_conversation_block(conversation_context)}{web}{_rules_block(server_rules)}{_channels_block(server_channels)}\n\nDiscord message to answer:\n{user_message.strip()}\n"
 
 
 def build_auto_scan_banter_prompt(

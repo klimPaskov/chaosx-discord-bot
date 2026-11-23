@@ -143,6 +143,18 @@ _PROVENANCE_LEAD_RE = re.compile(
 )
 
 
+# URLs are never prose: a YouTube id such as `feD3BDelD_U` must not be wrapped in backticks mid-link.
+_URL_SEGMENT_RE = re.compile(r"(<?https?://[^\s<>]+>?)")
+
+
+def _wrap_underscore_idents(segment: str) -> str:
+    parts = _URL_SEGMENT_RE.split(segment)
+    return "".join(
+        part if index % 2 else _UNDERSCORE_IDENT_RE.sub(lambda m: f"`{m.group(1)}`", part)
+        for index, part in enumerate(parts)
+    )
+
+
 def _drop_attribution(match: "re.Match[str]") -> str:
     """Remove "According to the X readme, ..." and capitalise what becomes the sentence start."""
     following = match.group(1)
@@ -159,7 +171,7 @@ def _repair_prose(segment: str) -> str:
     segment = _DEEPER_HEADING_RE.sub("### ", segment)
     # `[source label]` without a following URL looks like a broken link; parentheses read as a note.
     segment = _CITATION_RE.sub(lambda m: f"({m.group(1).strip()})", segment)
-    segment = _UNDERSCORE_IDENT_RE.sub(lambda m: f"`{m.group(1)}`", segment)
+    segment = _wrap_underscore_idents(segment)
     return segment
 
 

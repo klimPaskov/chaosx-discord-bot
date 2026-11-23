@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .video_catalog import catalog, videos_block
+
 
 @dataclass(frozen=True)
 class Resource:
@@ -48,9 +50,9 @@ OFFICIAL_RESOURCES: tuple[Resource, ...] = (
     ),
     Resource(
         key="modding-tutorial",
-        label="How to use AI for HOI4 modding (full tutorial)",
+        label="How to use AI for HOI4 modding (July 2026 tutorial, outdated)",
         url="https://www.youtube.com/watch?v=_ES5Dv3L5rs",
-        when="the agentic setup: Codex, AGENTS.md, skills, subagents, Hermes agents, reviewing results",
+        when="OUTDATED: the older hand-built Codex/AGENTS.md workflow; only a specific chapter, never as the setup guide",
     ),
     Resource(
         key="portrait-tutorial",
@@ -98,7 +100,7 @@ OFFICIAL_RESOURCES: tuple[Resource, ...] = (
         key="playlist",
         label="Video tutorials playlist",
         url="https://www.youtube.com/playlist?list=PLh6JmuEabQioc4V8IYGEsMtqiw-xemeX3",
-        when="the step-by-step modding-with-AI video series",
+        when="the modding-with-AI video series (its older full tutorial is outdated)",
     ),
     Resource(
         key="agentic-guide",
@@ -115,8 +117,8 @@ OFFICIAL_RESOURCES: tuple[Resource, ...] = (
 )
 
 
-def resources_block() -> str:
-    """Prompt-ready block of official links. Never empty, never generates a URL."""
+def resources_block(question: str = "") -> str:
+    """Prompt-ready block of official links and channel videos. Never empty, never generates a URL."""
     lines = [f"- {r.label} — {r.url} ({r.when})" for r in OFFICIAL_RESOURCES]
     return (
         "\nOfficial Chaos Redux links (authoritative — these are the only URLs you may give a member; "
@@ -127,11 +129,21 @@ def resources_block() -> str:
         "the repo/playlist\" pointer:\n" + "\n".join(lines) + "\n\n"
         "The mod itself is not released yet: there is no Steam Workshop page or download link. If someone asks "
         "where to get it, say it is coming soon and offer the devlogs instead. Never produce a workshop or "
-        "download URL.\n"
+        "download URL.\n" + videos_block(question)
     )
 
 
 def help_resources_section() -> str:
     """Markdown section for the public `/help` body."""
-    lines = [f"- {r.label} — {r.url}" for r in OFFICIAL_RESOURCES]
+    lines = []
+    for r in OFFICIAL_RESOURCES:
+        if r.key == "modding-tutorial":
+            # The July tutorial is outdated: /help shows the zero-to-hero tutorial, or that it is coming.
+            tutorial = catalog().zero_to_hero()
+            if tutorial:
+                lines.append(f"- HOI4 modding from zero to hero (full tutorial) — {tutorial.url}")
+            else:
+                lines.append("- HOI4 modding from zero to hero (full tutorial) — coming soon")
+            continue
+        lines.append(f"- {r.label} — {r.url}")
     return "### Official links\n" + "\n".join(lines)
