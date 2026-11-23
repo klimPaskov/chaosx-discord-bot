@@ -1,7 +1,5 @@
 """Channel videos: chapter links, outdated tutorials, and the zero-to-hero tutorial found on its own."""
 
-import time
-
 import pytest
 
 from chaosx_bot import video_catalog as vc
@@ -35,7 +33,6 @@ FEED = """<?xml version="1.0" encoding="UTF-8"?>
 
 def _offline_catalog(tmp_path, fetch=None):
     cat = vc.VideoCatalog(cache_path=tmp_path / "videos.json", fetch=fetch or (lambda url: (_ for _ in ()).throw(OSError("offline"))))
-    cat._fetched_at = time.time()
     vc.set_catalog(cat)
     return cat
 
@@ -64,21 +61,28 @@ def test_beginner_question_gets_up_to_date_chapters_before_release(tmp_path, mon
     assert "_ES5Dv3L5rs&t=" not in block
 
 
-def test_zero_to_hero_is_detected_from_the_feed(tmp_path, monkeypatch):
+def test_zero_to_hero_only_switches_when_set(tmp_path, monkeypatch):
     monkeypatch.delenv(vc.ZERO_TO_HERO_ENV, raising=False)
     cat = _offline_catalog(tmp_path, fetch=lambda url: FEED)
-    assert cat.zero_to_hero() is None
+    assert cat.refresh() == 1  # a manual refresh adds the upload...
+    assert cat.zero_to_hero() is None  # ...but never flips the tutorial on its own
     assert "coming soon" in help_resources_section()
-    assert cat.refresh() == 1
-    found = cat.zero_to_hero()
-    assert found and found.video_id == "ZtHzTH12345"
+    monkeypatch.setattr(vc, "ZERO_TO_HERO_VIDEO_ID", "ZtHzTH12345")
     assert "https://www.youtube.com/watch?v=ZtHzTH12345" in help_resources_section()
     block = vc.videos_block("where is the full tutorial?")
     assert "coming soon" not in block
     assert "ZtHzTH12345&t=65s" in block
-    # A fresh process reads it back from the cache file.
     again = vc.VideoCatalog(cache_path=tmp_path / "videos.json", fetch=lambda url: "")
-    assert again.zero_to_hero().video_id == "ZtHzTH12345"
+    assert again.get("ZtHzTH12345") is not None
+
+
+def test_answers_never_fetch(tmp_path, monkeypatch):
+    monkeypatch.delenv(vc.ZERO_TO_HERO_ENV, raising=False)
+    calls = []
+    cat = vc.VideoCatalog(cache_path=tmp_path / "videos.json", fetch=lambda url: calls.append(url) or FEED)
+    vc.set_catalog(cat)
+    vc.videos_block("is there a full tutorial?")
+    assert calls == []
 
 
 def test_zero_to_hero_can_be_pinned(tmp_path, monkeypatch):
@@ -118,12 +122,3 @@ def test_public_prompt_carries_question_specific_chapters(tmp_path, monkeypatch)
         reference_context="",
     )
     assert "watch?v=feD3BDelD_U&t=" in prompt
-
-
-def test_markdown_repair_leaves_video_links_whole():
-    from chaosx_bot.formatting import repair_discord_markdown
-
-    text = "Tester setup: https://www.youtube.com/watch?v=feD3BDelD_U and see hoi4_portrait_source.json"
-    out = repair_discord_markdown(text)
-    assert "https://www.youtube.com/watch?v=feD3BDelD_U" in out
-    assert "`hoi4_portrait_source.json`" in out

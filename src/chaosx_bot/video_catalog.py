@@ -3,16 +3,14 @@
 Hoops (2026-11-23): the bot linked whole videos when one chapter answered the question, and it kept sending
 people to the July full tutorial after the workflow had moved on. This module does three things:
 
-- It keeps a catalog of the channel's videos and their chapters, read from YouTube's public RSS feeds (the
-  channel feed and the tutorials playlist). Chapters come from the timestamp lines in each description, so a
-  new upload with chapters becomes linkable by chapter without a code change.
+- It keeps a catalog of the channel's videos and their chapters (`video_catalog_seed.py`). Chapters come from
+  the timestamp lines in each description.
 - It marks the videos whose workflow is outdated, so the bot does not recommend them as the way to set up.
-- It finds the new zero-to-hero modding tutorial by itself once it is published, so the "coming soon" line
-  turns into a link to it with no deploy. `CHAOSX_ZERO_TO_HERO_VIDEO_ID` pins it by hand if detection misses.
+- It says the zero-to-hero modding tutorial is coming soon until `ZERO_TO_HERO_VIDEO_ID` is set.
 
-The catalog refreshes in a background thread when it is older than `REFRESH_SECONDS`; answers never wait on
-the network. Every video ever seen is kept (the channel feed only lists the newest 15), and a bundled seed
-keeps the catalog usable on a host that cannot reach YouTube.
+No polling: Hoops says when a video is out (2026-11-23). Then run `VideoCatalog().refresh()` once on the host
+(reads the channel and playlist RSS into `video_catalog.json`, or regenerate the seed) and, for the tutorial,
+set `ZERO_TO_HERO_VIDEO_ID` here or `CHAOSX_ZERO_TO_HERO_VIDEO_ID` in `.env`.
 """
 
 from __future__ import annotations
@@ -35,8 +33,6 @@ FEED_URLS = (
     f"https://www.youtube.com/feeds/videos.xml?channel_id={CHANNEL_ID}",
     f"https://www.youtube.com/feeds/videos.xml?playlist_id={PLAYLIST_ID}",
 )
-REFRESH_SECONDS = 3 * 3600
-FAILED_RETRY_SECONDS = 15 * 60
 FETCH_TIMEOUT_SECONDS = 15
 
 # Videos that still exist but show a workflow that has been replaced. Keyed by video id.
@@ -53,16 +49,9 @@ _START_QUESTION_RE = re.compile(
     re.IGNORECASE,
 )
 
-# The zero-to-hero tutorial is announced but not out yet. A matching upload after this date is it.
-ZERO_TO_HERO_ANNOUNCED = "2026-11-23"
+# The zero-to-hero tutorial: announced 2026-11-23, not out yet. Set the video id when Hoops says it is out.
+ZERO_TO_HERO_VIDEO_ID = ""
 ZERO_TO_HERO_ENV = "CHAOSX_ZERO_TO_HERO_VIDEO_ID"
-_TUTORIAL_WORD_RE = re.compile(r"\b(?:tutorial|guide|walkthrough|course)\b", re.IGNORECASE)
-_FROM_SCRATCH_RE = re.compile(
-    r"\b(?:zero to hero|from zero|from scratch|beginners?|complete|full|step[- ]by[- ]step|start to finish|"
-    r"first mod|your own mod|make a mod|create a mod|build a mod)\b",
-    re.IGNORECASE,
-)
-_MODDING_RE = re.compile(r"\b(?:hoi4|hearts of iron|mod|modding)\b", re.IGNORECASE)
 
 _CHAPTER_RE = re.compile(r"^\s*\(?((?:\d{1,2}:)?\d{1,2}:\d{2})\)?\s*[-–—:|]?\s*(.+?)\s*$")
 _NS = {
@@ -187,10 +176,8 @@ class VideoCatalog:
         self._cache_path = cache_path
         self._fetch = fetch or _fetch_url
         self._lock = threading.Lock()
-        self._refreshing = False
         self._videos: dict[str, Video] = {raw["video_id"]: _video_from_dict(raw) for raw in seed}
         self._fetched_at = 0.0
-        self._last_attempt = 0.0
         self._load_cache()
 
     @property
@@ -223,7 +210,6 @@ class VideoCatalog:
 
     def refresh(self) -> int:
         """Fetch the feeds now. Returns the number of videos read; keeps the old catalog on failure."""
-        self._last_attempt = time.time()
         fresh: dict[str, Video] = {}
         for url in FEED_URLS:
             try:
@@ -234,35 +220,10 @@ class VideoCatalog:
         if not fresh:
             return 0
         with self._lock:
-            before = self.zero_to_hero()
             self._videos.update(fresh)
             self._fetched_at = time.time()
-            after = self.zero_to_hero()
         self._save_cache()
-        if after and (not before or before.video_id != after.video_id):
-            print(f"[video-catalog] zero-to-hero tutorial detected: {after.video_id} {after.title!r}", flush=True)
         return len(fresh)
-
-    def refresh_if_stale(self, *, background: bool = True) -> None:
-        now = time.time()
-        if now - self._fetched_at < REFRESH_SECONDS or now - self._last_attempt < FAILED_RETRY_SECONDS:
-            return
-        with self._lock:
-            if self._refreshing:
-                return
-            self._refreshing = True
-            self._last_attempt = now
-
-        def _run() -> None:
-            try:
-                self.refresh()
-            finally:
-                self._refreshing = False
-
-        if background:
-            threading.Thread(target=_run, name="video-catalog-refresh", daemon=True).start()
-        else:
-            _run()
 
     def videos(self) -> list[Video]:
         return sorted(self._videos.values(), key=lambda v: v.published, reverse=True)
@@ -274,18 +235,10 @@ class VideoCatalog:
         return set(self._videos)
 
     def zero_to_hero(self) -> Video | None:
-        pinned = os.environ.get(ZERO_TO_HERO_ENV, "").strip()
-        if pinned:
-            return self._videos.get(pinned) or Video(video_id=pinned, title="HOI4 modding from zero to hero",
-                                                    published=ZERO_TO_HERO_ANNOUNCED)
-        for video in self.videos():
-            if video.published < ZERO_TO_HERO_ANNOUNCED or video.video_id in OUTDATED_VIDEOS:
-                continue
-            text = video.title
-            if (_TUTORIAL_WORD_RE.search(text) or "zero to hero" in text.casefold()) and _FROM_SCRATCH_RE.search(text) \
-                    and _MODDING_RE.search(text):
-                return video
-        return None
+        pinned = os.environ.get(ZERO_TO_HERO_ENV, "").strip() or ZERO_TO_HERO_VIDEO_ID
+        if not pinned:
+            return None
+        return self._videos.get(pinned) or Video(video_id=pinned, title="HOI4 modding from zero to hero", published="")
 
 
 def _fetch_url(url: str) -> str:
@@ -364,7 +317,6 @@ def zero_to_hero_status() -> str:
 def videos_block(question: str = "", *, max_detailed: int = 3) -> str:
     """Prompt block: every channel video, plus chapter links for the ones closest to the question."""
     cat = catalog()
-    cat.refresh_if_stale()
     videos = cat.videos()
     if not videos:
         return ""
