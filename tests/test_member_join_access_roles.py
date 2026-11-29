@@ -121,6 +121,16 @@ def test_default_access_role_ids_reads_both_roles():
     assert botmod.default_access_role_ids(settings) == []
 
 
+def test_new_members_get_the_modding_jam_role_by_default():
+    settings = SimpleNamespace(
+        default_access_roles_enabled=True,
+        access_reaction_member_role_id=MEMBER_ROLE_ID,
+        access_reaction_modder_role_id=MODDER_ROLE_ID,
+        jam_role_id=1576588364658909274,
+    )
+    assert botmod.default_access_role_ids(settings) == [MEMBER_ROLE_ID, MODDER_ROLE_ID, 1576588364658909274]
+
+
 def _coro(value):
     async def inner():
         return value

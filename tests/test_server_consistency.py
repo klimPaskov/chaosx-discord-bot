@@ -60,7 +60,7 @@ def test_guide_keeps_the_live_layout():
     assert order == sorted(order) and order[-1] < jam
 
 
-def test_modding_jam_is_an_opt_in_section_after_vibe_coding():
+def test_modding_jam_is_its_own_section_after_vibe_coding():
     titles = [section.title for section in server_map.GUIDE_SECTIONS]
     assert titles.index("Modding jam") == titles.index("Vibe-coding") + 1
     jam = next(s for s in server_map.GUIDE_SECTIONS if s.title == "Modding jam")
@@ -70,7 +70,7 @@ def test_modding_jam_is_an_opt_in_section_after_vibe_coding():
         1576588373093777408, 1576588374523773100, 1576588376063348808,
     }
     guide = server_map.render_server_guide()
-    assert "**<#1576588368249233408>** — opt-in: pick **Modding jams** in Channels & Roles to see it." in guide
+    assert "**<#1576588368249233408>** — on for everyone; untick **Modding jams** in Channels & Roles to hide it." in guide
     vibe = next(s for s in server_map.GUIDE_SECTIONS if s.title == "Vibe-coding")
     assert server_map.JAM_INFO not in vibe.channels
 

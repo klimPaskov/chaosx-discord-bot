@@ -663,7 +663,7 @@ def default_access_role_ids(settings: Settings) -> list[int]:
     if not getattr(settings, "default_access_roles_enabled", True):
         return []
     ids: list[int] = []
-    for attr in ("access_reaction_member_role_id", "access_reaction_modder_role_id"):
+    for attr in ("access_reaction_member_role_id", "access_reaction_modder_role_id", "jam_role_id"):
         value = getattr(settings, attr, None)
         if value:
             ids.append(int(value))
@@ -4415,7 +4415,7 @@ class ChaosXBot(discord.Client):
                 missing.append(role)
         if not missing:
             return
-        await member.add_roles(*missing, reason="ChaosX: default community + modding access")
+        await member.add_roles(*missing, reason="ChaosX: default roles (community, modding, modding jams)")
         print(
             f"ChaosX default access roles -> {member.id}: {', '.join(role.name for role in missing)}",
             flush=True,
@@ -14065,7 +14065,11 @@ def register_commands(bot: ChaosXBot) -> None:
                 schedule = (
                     f"weekly, weekday={spec.weekday} {spec.hour_utc:02d}:00 UTC"
                     if spec.kind == "weekly"
-                    else f"checks every {spec.interval_hours}h for a version change"
+                    else (
+                        f"checks every {spec.interval_hours}h for a version change"
+                        if spec.kind == "release"
+                        else f"runs every {spec.interval_hours}h"
+                    )
                 )
                 if spec.kind == "weekly":
                     period = weekly_period_key(utcnow())

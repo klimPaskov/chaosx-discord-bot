@@ -490,7 +490,7 @@ def test_community_help_uses_search_and_root_feedback_commands():
     assert "`/event-idea` — opens a short form" in help_text
     assert "private **preview**" in help_text
     assert "world-end link and evolution stages" in help_text
-    assert "Playtest notes" in help_text
+    assert "playtest notes" in help_text
     assert "Add `event_id` if the note is about one event" in help_text
     assert "/work suggestion" not in help_text
     assert "/issue" in help_text
