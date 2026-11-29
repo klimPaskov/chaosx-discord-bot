@@ -7,6 +7,12 @@ import pytest
 from chaosx_bot import model_switch
 
 
+@pytest.fixture(autouse=True)
+def _provider_key(monkeypatch):
+    """set_model refuses a provider whose key is missing; the tests must not depend on a host .env."""
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+
 class FakeStore:
     """In-memory stand-in for Storage's runtime_settings methods."""
 

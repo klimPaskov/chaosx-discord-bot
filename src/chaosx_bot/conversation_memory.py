@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable
 
 import aiosqlite
 
+from .db import async_connect
 from .hermes_bridge import redact_internal_infrastructure, run_hermes
 
 # Recent raw messages included in the prompt context.
@@ -250,7 +251,7 @@ async def _migrate_schema(db: aiosqlite.Connection) -> None:
 
 
 async def _ensure_schema(db_path: Path) -> None:
-    async with aiosqlite.connect(db_path) as db:
+    async with async_connect(db_path) as db:
         # Migrate first: the schema script creates an index on the
         # visibility column, which fails on DBs created before that column
         # existed. Adding the column via migration before running the
@@ -379,7 +380,7 @@ async def sync_user_registry(db_path: Path, members: list[tuple[int, str, bool]]
     try:
         await _ensure_schema(db_path)
         now = datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             for user_id, name, is_bot in members:
                 await _upsert_user_seen(db, user_id=user_id, display_name=name, seen_at=now, is_bot=is_bot)
             await db.commit()
@@ -393,7 +394,7 @@ async def registered_users(db_path: Path, *, limit: int = 2000) -> list[tuple[in
     Includes silent members — the complete server directory."""
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             rows = await (
                 await db.execute(
@@ -414,7 +415,7 @@ async def users_with_memory(db_path: Path, *, scope: str = "public") -> list[tup
     visibility_filter = "" if scope == "admin" else "AND ma.visibility = 'public'"
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             rows = await (
                 await db.execute(
@@ -446,7 +447,7 @@ async def search_user_profiles(db_path: Path, term: str, *, scope: str = "public
     try:
         await _ensure_schema(db_path)
         like = f"%{needle}%"
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             rows = await (
                 await db.execute(
@@ -482,7 +483,7 @@ async def maintain_user_memories(settings: Any) -> int:
     refreshed = 0
     try:
         await _ensure_schema(settings.db_path)
-        async with aiosqlite.connect(settings.db_path) as db:
+        async with async_connect(settings.db_path) as db:
             rows = await (
                 await db.execute(
                     "SELECT DISTINCT ma.author_id FROM message_archive ma "
@@ -533,7 +534,7 @@ async def capture_message(
         return
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             await db.execute(
                 "INSERT INTO conversation_messages (channel_id, author_id, author_name, content, created_at, message_id, visibility) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (channel_id, author_id, author_name[:64], text, created_at, message_id, visibility),
@@ -599,7 +600,7 @@ async def backfill_capture(
         return False
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             row = await (
                 await db.execute(
                     "SELECT 1 FROM conversation_messages WHERE message_id = ? LIMIT 1",
@@ -650,7 +651,7 @@ async def mark_messages_admin(db_path: Path, message_ids: list[int]) -> None:
         return
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             for mid in ids:
                 await db.execute(
                     "UPDATE conversation_messages SET visibility = 'admin' WHERE message_id = ?",
@@ -682,7 +683,7 @@ async def server_memory_for(
     skip = set(skip_channel_ids or set())
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             time_filter = ""
             params: list[object] = []
@@ -795,7 +796,7 @@ async def conversation_context_for(
     visibility_filter = "" if scope == "admin" else "AND visibility = 'public'"
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             summary_row = await (
                 await db.execute(
@@ -847,7 +848,7 @@ async def user_history_for(
     visibility_filter = "" if scope == "admin" else "AND visibility = 'public'"
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             # Read from the durable archive, not the rolling per-channel window:
             # window compaction prunes rows, the archive keeps the full history.
@@ -887,7 +888,7 @@ async def known_authors_for(db_path: Path, *, limit: int = 60, scope: str = "pub
     mapping: dict[int, str] = {}
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             # Archive-backed: survives per-channel window compaction so users
             # who talked in the past stay in the directory.
@@ -917,7 +918,7 @@ async def user_profile_for(db_path: Path, author_id: int, *, scope: str = "publi
     """
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             row = await (
                 await db.execute(
@@ -947,12 +948,15 @@ async def compact_user_profile_if_due(
     summarize: Callable[[str], Awaitable[str]],
     threshold: int = USER_PROFILE_COMPACT_THRESHOLD,
     force: bool = False,
+    settings: Any = None,
 ) -> bool:
     """(Re)build a user's profile once enough new public messages arrived.
 
     ``summarize`` receives the full prompt and must return the profile text
     (or "" on failure). Returns True when compaction ran. ``force`` skips the
-    message-count threshold (used by the history backfill scan).
+    message-count threshold (used by the history backfill scan). ``settings`` supplies
+    ``memory_exclude_channels``; it was referenced without being in scope, and the NameError
+    (swallowed by the broad except below) silently stopped every profile rebuild.
 
     Thoroughness: scans the user's FULL public history (not just the delta
     since the last compaction), and long transcripts are summarized in chunks
@@ -960,7 +964,7 @@ async def compact_user_profile_if_due(
     """
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             profile_row = await (
                 await db.execute(
@@ -1064,7 +1068,7 @@ async def compact_user_profile_if_due(
     if author_id in _RESTRICTED_PROFILE_AUTHOR_IDS:
         new_profile = _strip_persona_claims(new_profile)
     try:
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             await db.execute(
                 "INSERT INTO user_profiles (author_id, author_name, profile, last_message_id, last_archive_id, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?) "
@@ -1157,7 +1161,9 @@ async def run_user_profile_compaction_if_due(settings: Any, author_id: int, *, f
             return ""
         return sanitize_public_ask_output(text)
 
-    return await compact_user_profile_if_due(settings.db_path, author_id, summarize=_summarize, force=force)
+    return await compact_user_profile_if_due(
+        settings.db_path, author_id, summarize=_summarize, force=force, settings=settings
+    )
 
 
 def schedule_user_profile_compaction(settings: Any, author_id: int, *, force: bool = False) -> None:
@@ -1193,7 +1199,7 @@ async def compact_if_due(
     visibility_filter = "" if scope == "admin" else "AND visibility = 'public'"
     try:
         await _ensure_schema(db_path)
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             summary_row = await (
                 await db.execute(
@@ -1242,7 +1248,7 @@ async def compact_if_due(
 
     now = datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
     try:
-        async with aiosqlite.connect(db_path) as db:
+        async with async_connect(db_path) as db:
             await db.execute(
                 "INSERT INTO conversation_summaries (channel_id, scope, summary, last_message_id, updated_at) "
                 "VALUES (?, ?, ?, ?, ?) "

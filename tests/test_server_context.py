@@ -157,7 +157,9 @@ def test_public_boundary_has_light_personality_and_web_results_when_uncovered() 
     prompt = build_public_prompt(user_request="hi", guild_name="G", channel_name="C")
     assert "light, friendly personality" in prompt
     assert "present the useful results" in prompt
-    assert "web search results with their source URLs" in prompt
+    # Web results are used in the bot's own words without source notes (a79d5a1), never as mod facts.
+    assert "without citing where they came from" in prompt
+    assert "never as internal Chaos Redux facts" in prompt
 
 
 def test_banter_boundary_keeps_personality() -> None:

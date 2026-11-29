@@ -17,6 +17,7 @@ import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from .db import connect as _db_connect
 
 MAX_FACT_CHARS = 240
 FACT_LIMIT_PER_MEMBER = 120
@@ -137,7 +138,7 @@ def _contradicts(a: str, b: str) -> bool:
 
 
 def _connect(db_path: str | Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=15)
+    conn = _db_connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute(
         """

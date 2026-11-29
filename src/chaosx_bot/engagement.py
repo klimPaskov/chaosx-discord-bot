@@ -17,6 +17,7 @@ import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from .db import connect as _db_connect
 
 AUTO_ANSWER_MODES = {"on", "off", "temporary"}
 
@@ -65,7 +66,7 @@ CREATE INDEX IF NOT EXISTS idx_answer_feedback_created ON answer_feedback(create
 
 
 def _connect(db_path: str | Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=10)
+    conn = _db_connect(db_path)
     conn.executescript(_SCHEMA)
     return conn
 
@@ -434,7 +435,7 @@ def message_rating(db_path: str | Path, message_id: int | str, user_id: int | st
 
 def stored_turn(db_path: str | Path, message_id: int | str) -> tuple[str, str]:
     """The question and answer behind a bot message, when the bot kept them (feedback context)."""
-    conn = sqlite3.connect(str(db_path), timeout=10)
+    conn = _db_connect(db_path)
     try:
         row = conn.execute(
             """

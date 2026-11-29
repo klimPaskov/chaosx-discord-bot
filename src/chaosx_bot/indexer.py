@@ -60,7 +60,6 @@ class CatalogReadError(RuntimeError):
     """The authoritative XLSX catalog could not be read safely."""
 
 SCHEMA = """
-CREATE INDEX IF NOT EXISTS idx_source_docs_path ON source_docs(path);
 CREATE TABLE IF NOT EXISTS index_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -78,6 +77,7 @@ CREATE TABLE IF NOT EXISTS source_docs (
     content TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_source_docs_path ON source_docs(path);
 CREATE INDEX IF NOT EXISTS idx_source_docs_class ON source_docs(source_class);
 CREATE VIRTUAL TABLE IF NOT EXISTS source_docs_fts USING fts5(
     path,
@@ -478,8 +478,9 @@ def hash_text(text: str) -> str:
 
 def connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=15)
+    conn = sqlite3.connect(db_path, timeout=30)
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA wal_autocheckpoint=1000")
     conn.executescript(SCHEMA)
     return conn
@@ -874,21 +875,50 @@ def tooling_tokens(commit: str) -> dict[str, str]:
     return out
 
 
+TOOLING_REFRESH_BATCH = 200
+
+
 def refresh_tooling_roots(db_path: Path, roots: list[tuple[str, Path]], *, old_commit: str, new_commit: str) -> int:
     """Re-index only the given tooling roots, leaving the mod, vault and Qoder rows exactly as they are.
 
     A host that serves an index built elsewhere (``CHAOSX_INDEX_AUTOREBUILD=0``) must never rebuild the whole
     corpus, but the tooling clones on that host *are* authoritative (they are GitHub clones), so their rows can be
-    replaced safely. Returns the number of documents written.
+    replaced safely. Returns the number of documents written (new or changed).
+
+    Short transactions: this used to delete and re-insert a whole root (~6.7k docs plus their FTS rows, reading
+    every file from disk) inside ONE write transaction, which held the database lock long enough for the guard,
+    the activity rollup and panel writes to fail with ``database is locked``. Now only new/changed documents are
+    upserted, in batches of ``TOOLING_REFRESH_BATCH`` with a commit after each, and vanished documents are deleted
+    the same way, so the lock is released many times a second and the root never disappears from search.
     """
     new_tokens = tooling_tokens(new_commit)
     written = 0
     indexed_at = time()
+    upsert = """
+        INSERT INTO source_docs(path, source_class, file_type, commit_sha, mtime, content_hash, indexed_at, content)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(path) DO UPDATE SET
+            source_class = excluded.source_class, file_type = excluded.file_type, commit_sha = excluded.commit_sha,
+            mtime = excluded.mtime, content_hash = excluded.content_hash, indexed_at = excluded.indexed_at,
+            content = excluded.content
+    """
     conn = connect(db_path)
-    with conn:
+    try:
         for name, root in roots:
             root = Path(root).resolve()
-            conn.execute("DELETE FROM source_docs WHERE path >= ? AND path < ?", (f"tooling/{name}/", f"tooling/{name}0"))
+            low, high = f"tooling/{name}/", f"tooling/{name}0"
+            existing = dict(
+                conn.execute("SELECT path, content_hash FROM source_docs WHERE path >= ? AND path < ?", (low, high))
+            )
+            seen: set[str] = set()
+            pending: list[tuple] = []
+
+            def flush() -> None:
+                if pending:
+                    with conn:
+                        conn.executemany(upsert, pending)
+                    pending.clear()
+
             for path in iter_tooling_indexable_files(root):
                 text = read_text(path)
                 if not text:
@@ -896,15 +926,27 @@ def refresh_tooling_roots(db_path: Path, roots: list[tuple[str, Path]], *, old_c
                 rel = path.relative_to(root).as_posix()
                 pieces = split_code_doc(rel, text) if path.suffix.lower() in CODE_SUFFIXES else [(rel, text)]
                 for piece_rel, piece_text in pieces:
-                    conn.execute(
-                        """
-                        INSERT INTO source_docs(path, source_class, file_type, commit_sha, mtime, content_hash, indexed_at, content)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (f"tooling/{name}/{piece_rel}", "tooling_doc", path.suffix.lower().lstrip("."), new_commit,
-                         path.stat().st_mtime, hash_text(piece_text), indexed_at, piece_text),
+                    doc_path = f"tooling/{name}/{piece_rel}"
+                    seen.add(doc_path)
+                    digest = hash_text(piece_text)
+                    if existing.get(doc_path) == digest:
+                        continue  # unchanged: no write, no FTS churn
+                    pending.append(
+                        (doc_path, "tooling_doc", path.suffix.lower().lstrip("."), new_commit,
+                         path.stat().st_mtime, digest, indexed_at, piece_text)
                     )
+                    existing[doc_path] = digest
                     written += 1
+                    if len(pending) >= TOOLING_REFRESH_BATCH:
+                        flush()
+            flush()
+            gone = [doc_path for doc_path in existing if doc_path not in seen]
+            for offset in range(0, len(gone), TOOLING_REFRESH_BATCH):
+                with conn:
+                    conn.executemany(
+                        "DELETE FROM source_docs WHERE path = ?",
+                        [(doc_path,) for doc_path in gone[offset : offset + TOOLING_REFRESH_BATCH]],
+                    )
         refreshed = {name for name, _root in roots}
         parts = []
         for part in (old_commit or "").split("|"):
@@ -912,11 +954,13 @@ def refresh_tooling_roots(db_path: Path, roots: list[tuple[str, Path]], *, old_c
                 continue
             parts.append(part)
         parts += [new_tokens[name] for name in sorted(refreshed) if name in new_tokens]
-        total = conn.execute("SELECT COUNT(*) FROM source_docs WHERE path >= 'tooling/' AND path < 'tooling0'").fetchone()[0]
-        docs = conn.execute("SELECT COUNT(*) FROM source_docs").fetchone()[0]
-        conn.execute("INSERT OR REPLACE INTO index_meta(key, value) VALUES ('commit_sha', ?)", ("|".join(p for p in parts if p),))
-        conn.execute("INSERT OR REPLACE INTO index_meta(key, value) VALUES ('tooling_doc_count', ?)", (str(total),))
-        conn.execute("INSERT OR REPLACE INTO index_meta(key, value) VALUES ('doc_count', ?)", (str(docs),))
-        conn.execute("INSERT OR REPLACE INTO index_meta(key, value) VALUES ('tooling_refreshed_at', ?)", (str(indexed_at),))
-    conn.close()
+        with conn:
+            total = conn.execute("SELECT COUNT(*) FROM source_docs WHERE path >= 'tooling/' AND path < 'tooling0'").fetchone()[0]
+            docs = conn.execute("SELECT COUNT(*) FROM source_docs").fetchone()[0]
+            conn.execute("INSERT OR REPLACE INTO index_meta(key, value) VALUES ('commit_sha', ?)", ("|".join(p for p in parts if p),))
+            conn.execute("INSERT OR REPLACE INTO index_meta(key, value) VALUES ('tooling_doc_count', ?)", (str(total),))
+            conn.execute("INSERT OR REPLACE INTO index_meta(key, value) VALUES ('doc_count', ?)", (str(docs),))
+            conn.execute("INSERT OR REPLACE INTO index_meta(key, value) VALUES ('tooling_refreshed_at', ?)", (str(indexed_at),))
+    finally:
+        conn.close()
     return written

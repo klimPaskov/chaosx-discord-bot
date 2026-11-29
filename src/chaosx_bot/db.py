@@ -8,6 +8,7 @@ startup burst.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import time
 from pathlib import Path
@@ -24,6 +25,26 @@ def connect(db_path: Path | str, *, timeout: float = 30.0) -> sqlite3.Connection
     conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
     conn.execute("PRAGMA synchronous = NORMAL")
     return conn
+
+
+@contextlib.asynccontextmanager
+async def async_connect(db_path: Path | str, *, timeout: float = 30.0):
+    """aiosqlite twin of `connect()`: same WAL + busy timeout, closed on exit.
+
+    `aiosqlite.connect()` alone keeps sqlite's 5 s default, which a maintenance write outlasts.
+    """
+    import aiosqlite
+
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = await aiosqlite.connect(str(path), timeout=timeout)
+    try:
+        await db.execute("PRAGMA journal_mode = WAL")
+        await db.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        await db.execute("PRAGMA synchronous = NORMAL")
+        yield db
+    finally:
+        await db.close()
 
 
 def retry_write(

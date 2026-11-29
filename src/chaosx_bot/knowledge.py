@@ -45,6 +45,7 @@ from . import capability_catalog
 MAX_EXCERPT_CHARS = 1400
 PRIVATE_SOURCE_CLASSES = {"accepted_source_specification", "planning_document"}
 PUBLIC_ASK_EXCLUDED_SOURCE_CLASSES = {"agent_skill_or_contract"}
+_INDEX_WRITE_LOCK = threading.Lock()
 MAX_CONTEXT_CHARS = 6000
 # Last-resort fallback for public asks: guaranteed-hit digest terms so the
 # answering model always gets real docs/notes/code ground truth from the index
@@ -214,6 +215,12 @@ class Knowledge:
         return True
 
     def _ensure_index_sync(self) -> None:
+        # The background refresh thread and the tooling-sync worker both land here; two index writers in one
+        # process only queue on the sqlite lock and the loser died with `database is locked`.
+        with _INDEX_WRITE_LOCK:
+            self._ensure_index_sync_locked()
+
+    def _ensure_index_sync_locked(self) -> None:
         now = datetime.now(tz=timezone.utc).timestamp()
         vault_indexes_refreshed = self._refresh_vault_indexes_if_stale()
         conn = connect(self.db_path)
@@ -870,11 +877,13 @@ class Knowledge:
                          END
                 LIMIT ?
                 """,
+                # Placeholders bind in SQL text order: the inner LIMIT comes before the outer CASE flag.
+                # Swapped, the inner LIMIT was 0 (or 1) and FTS retrieval for public asks returned nothing.
                 (
                     safe_query,
                     *sorted(PUBLIC_ASK_EXCLUDED_SOURCE_CLASSES),
-                    1 if server_question else 0,
                     max(limit * 6, 60),
+                    1 if server_question else 0,
                     limit,
                 ),
             ).fetchall()
@@ -899,7 +908,7 @@ class Knowledge:
         row = self._find_event_by_id(requested_event_id) if requested_event_id else self._find_event(event)
         if not row:
             if requested_event_id:
-                return f"No event for id `{requested_event_id}` was found."
+                return self._missing_event_id_message(requested_event_id)
             return self.search(event, scope="all", limit=5, show_evidence=show_evidence) + "\n\nNo exact event match; showing search results instead."
         keys = ["row_key", "event_id", "name", "details", "evo_i", "evo_ii", "evo_iii", "evo_iv", "evo_v", "world_end", "type", "cluster_id", "member_severity", "chaos_level", "status", "indexed_at"]
         data = dict(zip(keys, row))
@@ -1062,6 +1071,28 @@ class Knowledge:
         finally:
             conn.close()
 
+    def _missing_event_id_message(self, event_id: str) -> str:
+        """Plain miss for a numeric /event id: catalog-only hints, never search or web results."""
+        message = f"No Chaos Redux event with id {event_id}."
+        conn = connect(self.db_path)
+        try:
+            ids = sorted(
+                {
+                    int(value)
+                    for (value,) in conn.execute("SELECT event_id FROM catalog_events WHERE event_id IS NOT NULL")
+                    if str(value).strip().isdigit()
+                }
+            )
+        finally:
+            conn.close()
+        if not ids:
+            return message
+        wanted = int(event_id)
+        if wanted > ids[-1]:
+            return f"{message} Event ids currently go up to {ids[-1]}."
+        nearest = sorted(sorted(ids, key=lambda value: (abs(value - wanted), value))[:3])
+        return f"{message} Nearest ids: {', '.join(str(value) for value in nearest)}."
+
     def _find_event_by_id(self, event_id: str):
         conn = connect(self.db_path)
         try:
@@ -1202,10 +1233,12 @@ def _explicit_numeric_lookup_id(value: str, *prefixes: str) -> str | None:
     value = value.strip()
     if not value:
         return None
-    if re.fullmatch(r"\d{1,3}", value):
+    # Any digit run is an id lookup: a long id like 999999 used to fall through to name search and then
+    # to an unrelated web result instead of a plain miss.
+    if re.fullmatch(r"\d{1,9}", value):
         return str(int(value))
     prefix_pattern = "|".join(re.escape(prefix) for prefix in prefixes)
-    match = re.fullmatch(rf"(?i)(?:{prefix_pattern})[\s#:_-]*(\d{{1,3}})", value)
+    match = re.fullmatch(rf"(?i)(?:{prefix_pattern})[\s#:_-]*(\d{{1,9}})", value)
     return str(int(match.group(1))) if match else None
 
 

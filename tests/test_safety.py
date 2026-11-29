@@ -466,13 +466,16 @@ def test_community_help_uses_search_and_root_feedback_commands():
     help_text = community_help_text()
     assert "/search" not in help_text
     assert "/mechanic" not in help_text
-    assert "uses AI to answer any Chaos Redux question" in help_text
-    assert "directly mentioning `@ChaosX <question>`" in help_text
+    # The ask section now points at the help center first (069eec7); mention/`/ask` stay the fallback.
+    assert "the help center" in help_text
+    assert "help centre" not in help_text
+    assert "mention `@ChaosX` with your question" in help_text
     assert "Reply to a ChaosX answer" in help_text
     assert "ChaosX remembers what was discussed in that reply chain" in help_text
     assert "not unrelated channel history" not in help_text
     assert "world-end scenario notes" in help_text
-    assert "uses AI to review a report form" in help_text
+    assert "ChaosX reviews the form" in help_text
+    assert "error text" in help_text
     assert "It shows your remaining asks" not in help_text
     assert "e.g." not in help_text
     assert "/testing`" in help_text
@@ -523,7 +526,9 @@ def test_issue_validation_requires_logs_for_bugs_and_formats_body():
         error_log_lines="[error] bad effect",
         reporter="tester",
     )
-    assert "## Relevant error.log lines" in body
+    # Mod and tool reports share one field now, so the section is "error output", not error.log only (069eec7).
+    assert "## Error output" in body
+    assert "[error] bad effect" in body
     assert "tester" in body
 
 

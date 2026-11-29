@@ -11,6 +11,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from .db import connect as _db_connect
 
 MAX_SNAPSHOT_MESSAGES = 2000
 MAX_CONTENT_CHARS = 500
@@ -21,7 +22,7 @@ def _iso_now() -> str:
 
 
 def _connect(db_path: str | Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=15)
+    conn = _db_connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS moderation_cases (
@@ -134,7 +135,7 @@ def case_messages(db_path: str | Path, case_id: int) -> list[dict]:
 
 
 def _actions_conn(db_path: str | Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=15)
+    conn = _db_connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS moderation_actions (
@@ -197,7 +198,7 @@ def is_established(db_path: str | Path, user_id: int, *, min_messages: int = 40)
 
     Hoops, 2026-10-25: "New members should usually be less forgiven." Accounts with little history are the ones
     that spam, so they are banned autonomously; only members who have actually taken part wait for the owner."""
-    conn = sqlite3.connect(str(db_path), timeout=15)
+    conn = _db_connect(db_path)
     try:
         row = conn.execute(
             "SELECT COUNT(*) FROM message_archive WHERE author_id = ? AND visibility = 'public'",

@@ -395,6 +395,8 @@ class Store:
         """
         db = await aiosqlite.connect(self.db_path, timeout=timeout)
         try:
+            # No-op when the file is already WAL; a copied/restored database cannot silently regress.
+            await db.execute("PRAGMA journal_mode = WAL")
             await db.execute("PRAGMA busy_timeout = 30000")
             await db.execute("PRAGMA synchronous = NORMAL")
             yield db

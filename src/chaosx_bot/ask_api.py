@@ -15,6 +15,7 @@ need tools and project-rule context.
 
 from __future__ import annotations
 
+import urllib.error
 import urllib.request
 
 import inspect
@@ -249,62 +250,125 @@ _IMAGE_SAFETY_SYSTEM = (
 )
 
 
+_IMAGE_MAGIC = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
+
+
+def _sniff_image_mime(data: bytes) -> str:
+    """Best-effort mime from magic bytes; PNG when unknown (the provider decodes by content anyway)."""
+    for magic, mime in _IMAGE_MAGIC:
+        if data.startswith(magic):
+            return mime
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
+
+
+def _bytes_to_data_uri(data: bytes) -> str:
+    import base64
+
+    return f"data:{_sniff_image_mime(data)};base64," + base64.b64encode(data).decode("ascii")
+
+
+def _image_input_to_data_uri(image: str, *, max_bytes: int = 12_000_000) -> str:
+    """Turn a data URI, a local path or an http(s) URL into an inline data URI ("" on failure).
+
+    The provider cannot fetch remote images: DeepSeek answers a Discord CDN `image_url` with
+    `400 invalid_request_error: Failed to download image from ...`, which is the
+    `[vision] classify failed: HTTP Error 400` that left image moderation blind. Images are always
+    sent inline.
+    """
+    if image.startswith("data:"):
+        return image
+    if image.startswith(("http://", "https://")):
+        request = urllib.request.Request(image, headers={"User-Agent": "ChaosX/1.0 (+image moderation)"})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                data = response.read(max_bytes + 1)
+        except Exception as exc:
+            print(f"[vision] image download failed: {type(exc).__name__}: {exc}", flush=True)
+            return ""
+    else:
+        try:
+            data = Path(image).read_bytes()
+        except OSError:
+            return ""
+    if not data or len(data) > max_bytes:
+        return ""
+    return _bytes_to_data_uri(data)
+
+
+def _post_chat_completion(base: str, key_name: str, payload: dict, timeout: float) -> dict:
+    """Blocking OpenAI-style POST; run it in a thread. HTTP errors carry the provider's error body."""
+    request = urllib.request.Request(
+        f"{base}/chat/completions",
+        data=json.dumps(payload).encode(),
+        headers={"Authorization": f"Bearer {resolve_api_key(key_name)}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+        except Exception:
+            detail = ""
+        raise RuntimeError(f"HTTP {exc.code}: {detail}") from None
+
+
+def _json_object(text: str) -> dict:
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        return {}
+    return json.loads(text[start : end + 1])
+
+
 async def describe_image_safety(image_url: str, *, model: str = "", provider: str = "") -> dict:
     """Ask the model what an attachment contains. Returns the parsed verdict, or {} when it cannot tell.
 
-    Verified against the live provider on 2026-10-25: deepseek-flash accepts image_url content parts and described
-    a test image correctly, so NSFW/gore screening needs no extra service.
+    ``image_url`` may be a data URI (preferred: the bot reads the attachment itself), a local path, or an
+    http(s) URL, which is downloaded here because the provider will not fetch it. The request runs with
+    thinking disabled: with thinking on, the reasoning ate the whole token budget and the verdict came back
+    empty. Verified against the live provider on 2026-11-29 (deepseek-flash, inline PNG, JSON verdict in ~1s).
     """
-    import base64
-    import json as _json
+    import asyncio
 
     from .config import load_settings
 
     settings = load_settings()
-
-    def _key_name() -> str:
-        joined = f"{provider or getattr(settings, 'ask_provider', '')}{model or getattr(settings, 'ask_model', '')}".lower()
-        return "DEEPSEEK_API_KEY" if "deepseek" in joined else "OPENAI_API_KEY"
-
-    def _base() -> str:
-        joined = f"{provider or getattr(settings, 'ask_provider', '')}{model or getattr(settings, 'ask_model', '')}".lower()
-        return "https://api.deepseek.com/v1" if "deepseek" in joined else "https://api.openai.com/v1"
-
-    url = image_url
-    if not url.startswith("http"):
-        try:
-            with open(url, "rb") as handle:
-                url = "data:image/png;base64," + base64.b64encode(handle.read()).decode()
-        except OSError:
-            return {}
-    payload = {
-        "model": model or getattr(settings, "ask_model", ""),
-        "max_tokens": 120,
-        "messages": [
-            {"role": "system", "content": _IMAGE_SAFETY_SYSTEM},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": "Classify this attachment."},
-                    {"type": "image_url", "image_url": {"url": url}},
-                ],
-            },
-        ],
-    }
-    request = urllib.request.Request(
-        f"{_base()}/chat/completions",
-        data=_json.dumps(payload).encode(),
-        headers={"Authorization": f"Bearer {resolve_api_key(_key_name())}", "Content-Type": "application/json"},
-        method="POST",
-    )
+    chosen_model = model or getattr(settings, "ask_model", "")
+    joined = f"{provider or getattr(settings, 'ask_provider', '')}{chosen_model}".lower()
+    deepseek = "deepseek" in joined
+    base = "https://api.deepseek.com/v1" if deepseek else "https://api.openai.com/v1"
+    key_name = "DEEPSEEK_API_KEY" if deepseek else "OPENAI_API_KEY"
     try:
-        with urllib.request.urlopen(request, timeout=45) as response:
-            body = _json.load(response)
-        text = (body["choices"][0]["message"].get("content") or "").strip()
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end == -1:
+        url = await asyncio.to_thread(_image_input_to_data_uri, image_url)
+        if not url:
             return {}
-        return _json.loads(text[start : end + 1])
+        payload: dict[str, Any] = {
+            "model": chosen_model,
+            "max_tokens": 300,
+            "messages": [
+                {"role": "system", "content": _IMAGE_SAFETY_SYSTEM},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Classify this attachment."},
+                        {"type": "image_url", "image_url": {"url": url}},
+                    ],
+                },
+            ],
+        }
+        if deepseek:
+            payload["thinking"] = {"type": "disabled"}
+        body = await asyncio.to_thread(_post_chat_completion, base, key_name, payload, 45)
+        text = (body["choices"][0]["message"].get("content") or "").strip()
+        return _json_object(text)
     except Exception as exc:
         print(f"[vision] classify failed: {type(exc).__name__}: {exc}", flush=True)
         return {}
@@ -341,20 +405,13 @@ async def classify_messages_batch(items: list[str], *, model: str = "", provider
             {"role": "user", "content": f"Screen these messages:\n{numbered}"},
         ],
     }
-    request = urllib.request.Request(
-        f"{base}/chat/completions",
-        data=_json.dumps(payload).encode(),
-        headers={"Authorization": f"Bearer {resolve_api_key(key_name)}", "Content-Type": "application/json"},
-        method="POST",
-    )
+    import asyncio
+
     try:
-        with urllib.request.urlopen(request, timeout=90) as response:
-            body = _json.load(response)
+        # Off the event loop: a blocking urlopen here stalled the gateway for the whole model call.
+        body = await asyncio.to_thread(_post_chat_completion, base, key_name, payload, 90)
         text = (body["choices"][0]["message"].get("content") or "").strip()
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end == -1:
-            return []
-        return list(_json.loads(text[start : end + 1]).get("findings") or [])
+        return list(_json_object(text).get("findings") or [])
     except Exception as exc:
         print(f"[screen] batch failed: {type(exc).__name__}: {exc}", flush=True)
         return []

@@ -25,6 +25,7 @@ import aiohttp
 import discord
 from discord import app_commands
 
+from .db import connect as _db_connect
 from .auth import (
     announcement_mentions,
     owner_deny_reason,
@@ -739,7 +740,7 @@ def _owner_action_memory(bot: ChaosXBot, *, limit: int = 6) -> str:
     except Exception:
         pass
     try:
-        conn = sqlite3.connect(str(bot.settings.db_path), timeout=10)
+        conn = _db_connect(bot.settings.db_path)
         try:
             rows = conn.execute(
                 "SELECT created_at, command, summary FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)
@@ -1456,7 +1457,8 @@ async def _attach_answer_panel(
         try:
             from .panel_state import remember as _remember_panel
 
-            _remember_panel(
+            await asyncio.to_thread(
+                _remember_panel,
                 bot.settings.db_path,
                 message_id=sent.id,
                 question=question,
@@ -3147,7 +3149,7 @@ class ChaosXBot(discord.Client):
 
         def read(channel_id: int) -> list[str]:
             try:
-                conn = sqlite3.connect(db_path)
+                conn = _db_connect(db_path)
                 try:
                     rows = conn.execute(
                         "SELECT content FROM message_archive WHERE channel_id = ? AND author_id = ? "
@@ -7046,7 +7048,7 @@ def _continued_media_pointer(message: Any, settings: Settings, client: Any | Non
     bot_id = getattr(getattr(client, "user", None), "id", None)
     current_id = str(getattr(message, "id", "") or "")
     try:
-        con = sqlite3.connect(str(db_path))
+        con = _db_connect(db_path)
     except Exception as exc:  # noqa: BLE001
         logger.info("continued-pointer lookup unavailable: %r", exc)
         return False
@@ -7363,18 +7365,26 @@ class ModerationGuard:
         for attachment in getattr(message, "attachments", []) or []:
             if not str(getattr(attachment, "content_type", "")).startswith("image/"):
                 continue
-            verdict = await ask_api.describe_image_safety(str(attachment.url))
+            # Read the bytes ourselves and send them inline: the provider cannot download Discord CDN
+            # URLs and answered every one with 400.
+            image = await _image_data_uri(attachment)
+            if not image:
+                continue
+            verdict = await ask_api.describe_image_safety(image)
             if verdict and (verdict.get("sexual") or verdict.get("gore") or verdict.get("nazi")):
                 if float(verdict.get("confidence") or 0) >= 0.5:
                     for entry in buffer:
                         if entry.id == message.id:
                             entry.has_sexual_or_gore = True
 
-        warnings = moderation_cases.warning_count(self.bot.settings.db_path, author.id)
+        # Off the event loop: a sync sqlite call waiting out a busy lock froze the gateway (log: "event loop blocked
+        # ... moderation_cases.warning_count").
+        warnings = await asyncio.to_thread(moderation_cases.warning_count, self.bot.settings.db_path, author.id)
+        established = await asyncio.to_thread(moderation_cases.is_established, self.bot.settings.db_path, author.id)
         verdict = moderation_guard.analyse(
             buffer,
             warnings_on_record=warnings,
-            member_is_established=moderation_cases.is_established(self.bot.settings.db_path, author.id),
+            member_is_established=established,
         )
         if verdict.action == "none":
             return
@@ -7396,7 +7406,7 @@ class ModerationGuard:
                     jump_url=getattr(message, "jump_url", ""),
                 ),
             )
-            moderation_cases.record_action(
+            await asyncio.to_thread(moderation_cases.record_action,
                 self.bot.settings.db_path,
                 user_id=author.id,
                 action="escalate",
@@ -7449,7 +7459,7 @@ class ModerationGuard:
                 f"[guard][dry-run] {author.id} {verdict.action} rule {verdict.rule} - {verdict.reason}",
                 flush=True,
             )
-            moderation_cases.record_action(
+            await asyncio.to_thread(moderation_cases.record_action,
                 self.bot.settings.db_path,
                 user_id=author.id,
                 action=verdict.action,
@@ -7499,7 +7509,7 @@ class ModerationGuard:
             except Exception as exc:
                 print(f"[guard] ban failed: {type(exc).__name__}: {exc}", flush=True)
 
-        moderation_cases.record_action(
+        await asyncio.to_thread(moderation_cases.record_action,
             self.bot.settings.db_path,
             user_id=author.id,
             action=action,
@@ -7680,7 +7690,7 @@ async def apply_moderation_quick_action(
     recorded = MOD_QUICK_ACTIONS[act][3]
     steps: list[str] = []
     if act == "ok":
-        moderation_cases.record_action(
+        await asyncio.to_thread(moderation_cases.record_action,
             bot.settings.db_path, user_id=user_id, action=recorded, rule=rule, reason=reason, actor_id=actor_id
         )
         steps.append("recorded as no action")
@@ -7746,7 +7756,7 @@ async def apply_moderation_quick_action(
         except Exception as exc:
             steps.append(f"channel notice FAILED ({type(exc).__name__})")
 
-    moderation_cases.record_action(
+    await asyncio.to_thread(moderation_cases.record_action,
         bot.settings.db_path, user_id=user_id, action=recorded, rule=rule, reason=reason, actor_id=actor_id
     )
     print(f"[guard] quick action {act} on {user_id} by {actor_id}: {', '.join(steps)}", flush=True)
@@ -12200,56 +12210,6 @@ class IssueOpenView(discord.ui.View):
         await interaction.response.send_modal(IssueFormModal(interaction.client))  # type: ignore[arg-type]
 
 
-class IssueReportModal(discord.ui.Modal):
-    def __init__(self, bot: ChaosXBot, issue_type: str, project_key: str = projects.DEFAULT_KEY):
-        project = projects.get(project_key)
-        short = project.name.split(" (")[0]
-        super().__init__(title=f"{issue_type.title()} report · {short}"[:45])
-        self.bot = bot
-        self.issue_type = issue_type
-        self.project_key = project.key
-        requires_log = issue_type in ISSUE_TYPES_REQUIRING_LOG
-        self.issue_title = discord.ui.TextInput(label="Short title", max_length=120, required=True)
-        self.description = discord.ui.TextInput(label="What happened / what should change?", style=discord.TextStyle.paragraph, max_length=1800, required=True)
-        self.steps = discord.ui.TextInput(label="Steps to reproduce" if requires_log else "Steps / context", style=discord.TextStyle.paragraph, max_length=1200, required=requires_log)
-        self.actual = discord.ui.TextInput(label="Actual behavior" if requires_log else "Current behavior / notes", style=discord.TextStyle.paragraph, max_length=1200, required=requires_log)
-        self.error_or_expected = discord.ui.TextInput(
-            label=project.log_label[:45] if requires_log else "Expected / desired result",
-            style=discord.TextStyle.paragraph,
-            max_length=3500,
-            required=requires_log,
-        )
-        for item in (self.issue_title, self.description, self.steps, self.actual, self.error_or_expected):
-            self.add_item(item)
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=False, thinking=True)
-        requires_log = self.issue_type in ISSUE_TYPES_REQUIRING_LOG
-        ok, result, issue_title = await submit_validated_issue(
-            self.bot,
-            actor_id=interaction.user.id,
-            guild_id=interaction.guild_id,
-            channel_id=interaction.channel_id,
-            reporter=str(interaction.user),
-            issue_type=self.issue_type,
-            title=str(self.issue_title.value),
-            description=str(self.description.value),
-            steps=str(self.steps.value),
-            expected="" if requires_log else str(self.error_or_expected.value),
-            actual=str(self.actual.value),
-            error_log_lines=str(self.error_or_expected.value) if requires_log else "",
-            project_key=self.project_key,
-        )
-        if ok:
-            await interaction.followup.send(f"GitHub issue created: {result}\nProject: **{projects.get(self.project_key).name}** · type: `{self.issue_type}`", ephemeral=False, allowed_mentions=safe_allowed_mentions())
-        else:
-            if result.startswith("Duplicate report:"):
-                message = result
-            else:
-                message = f"Issue was not created:\n```text\n{result}\n```"
-            await interaction.followup.send(message, ephemeral=True, allowed_mentions=safe_allowed_mentions())
-
-
 def register_commands(bot: ChaosXBot) -> None:
     settings = bot.settings
 
@@ -12405,9 +12365,8 @@ def register_commands(bot: ChaosXBot) -> None:
             # Names work like IDs: exact id first, then name match, then fuzzy
             # word-overlap reasoning over the catalog (see knowledge._fuzzy_name_row).
             content = await asyncio.to_thread(bot.knowledge.event, event, view)
-            if bot.settings.web_search_enabled and (
-                "No exact event match" in content or "No event for id" in content
-            ):
+            # A numeric id miss stays a plain catalog answer; only a name miss may fall back to the web.
+            if bot.settings.web_search_enabled and "No exact event match" in content:
                 # Last resort: only search results, clearly labeled as external.
                 results = await bot.web.search_results(f"Chaos Redux Hearts of Iron 4 mod event {event}")
                 display = format_web_results_for_display(results)

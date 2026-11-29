@@ -13,6 +13,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from .db import connect as _db_connect
 
 _TABLE = """
 CREATE TABLE IF NOT EXISTS answer_panels (
@@ -27,7 +28,7 @@ CREATE TABLE IF NOT EXISTS answer_panels (
 
 
 def _connect(db_path: str | Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=10)
+    conn = _db_connect(db_path)
     conn.execute(_TABLE)
     conn.commit()
     return conn

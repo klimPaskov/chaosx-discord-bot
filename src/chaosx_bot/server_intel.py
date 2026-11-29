@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from .db import connect as _db_connect
 from .routine_posts import sanitize_post
 
 WINDOW_DAYS = 7
@@ -102,7 +103,7 @@ def collect_intel(
     """
     since = (datetime.now(timezone.utc) - timedelta(days=window_days)).isoformat()
     facts = IntelFacts(window_days=window_days, since=since)
-    db = sqlite3.connect(db_path)
+    db = _db_connect(db_path)
     db.row_factory = sqlite3.Row
     skip_actor = " AND actor_id != ?" if owner_id else ""
     skip_author = " AND author_id != ?" if owner_id else ""
@@ -352,7 +353,7 @@ def extract_keywords(question: str, *, limit: int = 6) -> list[str]:
 
 def load_display_names(db_path: Path) -> dict[int, str]:
     """user_id → known display name from the bot's users table (used for readable digests)."""
-    db = sqlite3.connect(db_path)
+    db = _db_connect(db_path)
     try:
         rows = _rows(db, "SELECT user_id, display_name FROM users")
     finally:
@@ -391,7 +392,7 @@ def search_archive(
     where = " OR ".join("content LIKE ?" for _ in keywords)
     params: list[Any] = [f"%{word}%" for word in keywords]
     visibility = "" if include_private else " AND visibility = 'public'"
-    db = sqlite3.connect(db_path)
+    db = _db_connect(db_path)
     db.row_factory = sqlite3.Row
     try:
         rows = _rows(

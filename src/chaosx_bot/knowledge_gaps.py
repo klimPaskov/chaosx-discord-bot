@@ -14,6 +14,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from .db import connect as _db_connect
 
 GAP_THRESHOLD = 3
 _STOP = {
@@ -41,7 +42,7 @@ def topics(question: str, limit: int = 3) -> list[str]:
 
 
 def _connect(db_path: str | Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), timeout=15)
+    conn = _db_connect(db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS knowledge_gaps (
