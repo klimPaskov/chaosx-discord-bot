@@ -372,6 +372,7 @@ from . import banter_budget
 from . import engagement
 from . import bot_spam_banter, chat_gate, knowledge_gaps, member_memory, moderation_cases, moderation_guard, output_guard
 from . import tooling_sync
+from . import server_map, sticky, tool_releases
 from . import server_live
 from . import server_ops
 from . import welcome
@@ -2115,49 +2116,8 @@ Ask me about any of it: which tool does what, a setup that fails, an MCP server 
 
 
 def community_help_text() -> str:
-    return f"""## ChaosX community help
-Use ChaosX for Chaos Redux event info, scenario info, issue reports, testing notes, and cleaner idea/report drafts.
-
-### Ask
-- **<#1576569379028598914>** — the help center. Ask anything there without mentioning ChaosX: HOI4 Mod Setup, the MCP tools, the agentic modding workflow, Chaos Redux, or this server. Post screenshots and error text; casual chat belongs in #bot-spam.
-- Anywhere else, mention `@ChaosX` with your question or use `/ask`.
-- `/modding` — quick overview of agentic HOI4 modding: the Mod Setup app, both MCP servers, skills and portrait workflows, with buttons to ask further.
-- ChaosX also answers **agentic HOI4 modding** questions: the HOI4 Mod Setup app, the Agent Tools and Live Tools MCP servers, skills, and the ComfyUI portrait workflows. Installing them, which server does what, a setup that errors out, or an MCP server that will not start — ask the same way and it will walk you through it.
-- Reply to a ChaosX answer to continue that conversation. ChaosX remembers what was discussed in that reply chain.
-
-### Look things up
-- `/event event:<id or name>` — event status, details, evolutions, and world-end scenario notes; related focus trees, event chains, and scripted-GUI previews are attached automatically.
-- `/focus-tree query:<event, country tag, country, or tree name>` — find and view implemented Chaos Redux focus-tree graphs.
-- `/event-chain query:<event id, name, or internal event id>` — view an MCP-rendered event-chain diagram.
-- `/scripted-gui query:<event, window, or scripted-GUI name>` — view offline MCP previews of Chaos Redux scripted GUIs.
-- `/ui-preview query:<window name or file>` — view an offline MCP preview of any Chaos Redux interface window.
-- `/tech-tree view:<view> [target]` — view an MCP-rendered Chaos Redux technology tree, folder, doctrine or single technology.
-- `/docs query:<script token or a few words>` — search the HOI4 modding documentation (game docs and the Paradox wiki) and quote the best section.
-- `/scenario scenario:<SCN id or name>` — triggerable/manual scenario entry.
-- `/cluster cluster:<id or name>` — event cluster summary with member event names.
-- `/status` — project catalog totals and event breakdowns.
-- `/testing` — show events currently marked as needing testing.
-- `/tiers [scope:all|week]` — the server's chaos tiers and leaderboard: the chaos ladder, the most active members, and buttons for your own tier (private, only you see it) and to take yourself off the leaderboard.
-  - Chat earns a little and is capped, so nobody levels up by spamming. Contributing earns far more, and work that gets accepted or reaches the mod earns most. Quality pays here, volume does not.
-  - Each tier unlocks perks as you climb: your tier emoji on the leaderboard, priority review for ideas you post, a public credit when you contribute (Chaos Tier and up), and more. Ladder titles start above Chaos Tier - one to begin with, then more at every tier above. `My tier` lists your own perks and titles.
-  - Reaching a tier also colours your name in the server with that tier's colour (the mod's own tier colours).
-
-### Report or draft feedback
-- `/issue` — report a bug, crash or request for **Chaos Redux or any of the modding tools** (pick the project: the mod, HOI4 Mod Setup, Agent Tools, Live Tools, hoi4-imagegen, ComfyUI portraits, Agentic HOI4 Modding, or ChaosX). ChaosX reviews the form, checks for duplicates and files it in that project's GitHub Issues. Bug/crash forms ask for the error text (`error.log` lines, or Copy diagnostics for Mod Setup). Not sure it is a bug? Ask in <#1576569379028598914> first.
-- `/suggestion suggestion:<idea>` — uses AI to turn a rough suggestion into a clearer review note.
-- `/event-idea` — opens a short form (the idea plus optional type, cluster, world-end link and evolution stages). The bot drafts it and shows you a private **preview**: `Post to forum` files it, `Edit` reopens the form with your text, `Discard` throws it away. Nothing is saved or posted until you press a button.
-  - Filing earns a little chaos; if the idea is accepted into the plan or reaches the mod, the author earns more.
-  - Near-duplicates are flagged in the preview, and there is a limit of 5 submissions a week so the queue stays reviewable.
-- `/ideas` — the idea pipeline: how many ideas are waiting, what is planned, what is in the mod, and your own submissions. Buttons switch the view.
-
-### Playtest notes
-- `/playtest report observation:<text>` — record testing observations, quick notes, balance feel, weird behavior, or unclear feedback that is not ready to become a GitHub issue. Add `event_id` if the note is about one event.
-- `/playtest summary` — show recent recorded playtest observations.
-
-### Links
-{help_resources_section()}
-
-Tip: use `/ask` when you need a flexible explanation; use exact lookup commands for events, scenarios, clusters, status, and testing."""
+    """The full `/help` text; it lives in server_map so #info, /help and the welcome DM never drift apart."""
+    return server_map.render_help_text(help_resources_section())
 
 
 def operator_help_text(settings: Settings) -> str:
@@ -2180,7 +2140,7 @@ Use this only for private owner tools. If you are unsure, use `/admin ask` and w
 - `/admin processes` — show the live ChaosX launcher/bot/child process tree plus active Hermes model runs, PIDs, model, reasoning effort, phase, and elapsed time without exposing prompts or secrets.
 - `/admin restart` — safely restart the ChaosX systemd service. Flag and leader artwork refreshes automatically on each focus request, so this is only for restarting the bot itself.
 - `/admin validate-workbook` — validate the authoritative XLSX for duplicate/invalid IDs, missing required fields, evolution gaps, and broken event/cluster references.
-- `/admin reindex` — refresh ChaosX's local Chaos Redux catalog/search database. Use if `/event`, `/scenario`, `/cluster`, `/status`, or `/testing` looks stale after spreadsheet/docs changes.
+- `/admin reindex` — refresh ChaosX's local Chaos Redux catalog/search database. Use if `/event`, `/scenario`, `/cluster`, `/status`, or `/playtest queue` looks stale after spreadsheet/docs changes.
 - `/admin sync` — resync slash commands with Discord. Use after I change command names/options and Discord still shows the old version.
 
 ### Playtest scheduling
@@ -2289,6 +2249,10 @@ class ChaosXBot(discord.Client):
         )
         self._playtest_synthesis_task: asyncio.Task[None] | None = None
         self._routine_posts_task: asyncio.Task[None] | None = None
+        self._server_text_task: asyncio.Task[None] | None = None
+        self._sticky_startup_task: asyncio.Task[None] | None = None
+        self.tool_releases = tool_releases.ToolReleaseCache()
+        self.sticky = sticky.StickyPanels(self._sticky_specs())
         self._activity_task: asyncio.Task[None] | None = None
         self._mcp_warm_task: asyncio.Task[None] | None = None
         self._memory_maintenance_task: asyncio.Task[None] | None = None
@@ -3122,6 +3086,16 @@ class ChaosXBot(discord.Client):
                 self._routine_posts_worker(ROUTINE_POSTS_WORKER_INITIAL_DELAY_S),
                 name="chaosx-routine-posts",
             )
+        if self.settings.server_text_sync_enabled and (
+            getattr(self, "_server_text_task", None) is None or self._server_text_task.done()
+        ):
+            self._server_text_task = asyncio.create_task(self._server_text_worker(30), name="chaosx-server-text")
+        if self.settings.sticky_panels_enabled and (
+            getattr(self, "_sticky_startup_task", None) is None or self._sticky_startup_task.done()
+        ):
+            self._sticky_startup_task = asyncio.create_task(self._sticky_startup(20), name="chaosx-sticky-startup")
+        if getattr(self, "tool_releases", None) is not None:
+            self.tool_releases.refresh_in_background()
         if getattr(self, "_tooling_sync_task", None) is None or self._tooling_sync_task.done():
             self._tooling_sync_task = asyncio.create_task(self._tooling_sync_worker(45), name="chaosx-tooling-sync")
         if getattr(self, "_bot_spam_banter_task", None) is None or self._bot_spam_banter_task.done():
@@ -5264,6 +5238,58 @@ class ChaosXBot(discord.Client):
                 print(f"ChaosX activity rollup failed: {type(exc).__name__}: {exc}")
             await asyncio.sleep(max(120, self.settings.activity_rollup_tick_seconds))
 
+    def _sticky_specs(self) -> list[sticky.StickySpec]:
+        """Panels kept at the bottom of their channel. Add a spec here to make another panel sticky."""
+        if not self.settings.sticky_panels_enabled or not self.settings.issues_channel_id:
+            return []
+        return [
+            sticky.StickySpec(
+                key="issues_panel",
+                channel_id=int(self.settings.issues_channel_id),
+                content=server_map.render_issue_panel(),
+                view_factory=IssueOpenView,
+                marker=server_map.ISSUE_PANEL_MARKER,
+                quiet_seconds=float(self.settings.sticky_quiet_seconds),
+            )
+        ]
+
+    async def _resolve_text_channel(self, channel_id: int) -> Any:
+        channel = self.get_channel(channel_id)
+        if channel is None:
+            channel = await self.fetch_channel(channel_id)
+        return channel
+
+    async def _sticky_startup(self, delay_seconds: float) -> None:
+        """After a restart, put each sticky panel back at the bottom (members may have posted while it was down)."""
+        await asyncio.sleep(max(0.0, delay_seconds))
+        for spec in list(self.sticky.specs.values()):
+            try:
+                channel = await self._resolve_text_channel(spec.channel_id)
+                await self.sticky.ensure_bottom(spec, channel, bot_user_id=self.user.id if self.user else None)
+            except Exception as exc:  # noqa: BLE001 - never block startup
+                print(f"[sticky] {spec.key}: startup check failed: {type(exc).__name__}: {exc}", flush=True)
+
+    async def sync_server_text(self, *, dry_run: bool = False) -> list[server_map.SyncResult]:
+        """Edit the managed #info posts only where the live text differs from server_map's rendering."""
+
+        async def fetch(channel_id: int, message_id: int) -> Any:
+            channel = await self._resolve_text_channel(channel_id)
+            return await channel.fetch_message(message_id)
+
+        return await server_map.sync_managed_messages(fetch, dry_run=dry_run)
+
+    async def _server_text_worker(self, delay_seconds: float) -> None:
+        """On startup and then once a day: keep the #info posts identical to server_map."""
+        await asyncio.sleep(max(0.0, delay_seconds))
+        while True:
+            try:
+                await self.sync_server_text()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # one bad run must never kill the loop
+                print(f"[server-map] sync failed: {type(exc).__name__}: {exc}", flush=True)
+            await asyncio.sleep(24 * 3600)
+
     async def _routine_posts_worker(self, delay_seconds: int) -> None:
         await asyncio.sleep(max(0, delay_seconds))
         while True:
@@ -6051,6 +6077,11 @@ class ChaosXBot(discord.Client):
         if not hasattr(self, "guard"):
             self.guard = ModerationGuard(self)
         self.guard.note(message)
+        # Sticky panels (#issues): any new message restarts the quiet timer; the bot's own panel does not.
+        try:
+            self.sticky.note_message(message, bot_user_id=self.user.id if self.user else None)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[sticky] note failed: {type(exc).__name__}: {exc}", flush=True)
         if message.guild is not None and not (message.author and message.author.bot):
             asyncio.create_task(self.guard.inspect(message))
         # Internal restricted-persona scan runs BEFORE any capture so a
@@ -10020,7 +10051,7 @@ async def send_focus_tree_graphs(
     hidden = max(0, len(records) - batch.attempted)
     if hidden:
         await interaction.followup.send(
-            f"Showing `{batch.attempted}` of `{len(records)}` matching focus trees. Use `/focus-tree` with a country tag or tree name to narrow it down.",
+            f"Showing `{batch.attempted}` of `{len(records)}` matching focus trees. Use `/preview type:Focus tree` with a country tag or tree name to narrow it down.",
             ephemeral=not public,
             allowed_mentions=safe_allowed_mentions(),
         )
@@ -10097,7 +10128,7 @@ async def send_related_event_visuals(bot: ChaosXBot, interaction: discord.Intera
     hidden = max(0, len(guis) - bot.settings.scripted_gui_max_previews)
     if hidden:
         await interaction.followup.send(
-            f"Showing `{bot.settings.scripted_gui_max_previews}` of `{len(guis)}` related scripted GUIs. Use `/scripted-gui` to view a specific window.",
+            f"Showing `{bot.settings.scripted_gui_max_previews}` of `{len(guis)}` related scripted GUIs. Use `/preview type:Scripted GUI` to view a specific window.",
             ephemeral=False,
             allowed_mentions=safe_allowed_mentions(),
         )
@@ -10158,6 +10189,55 @@ async def send_event_chain_lookup(bot: ChaosXBot, interaction: discord.Interacti
         ephemeral=False,
         allowed_mentions=safe_allowed_mentions(),
     )
+
+
+TECH_VIEW_CHOICES: tuple[tuple[str, str], ...] = (
+    ("Overview", "summary"),
+    ("By folder", "folder"),
+    ("Dependencies", "dependencies"),
+    ("Single technology", "technology"),
+    ("Doctrine", "doctrine"),
+    ("Exclusive branches", "exclusive"),
+    ("Bonuses", "bonuses"),
+    ("Grants", "grants"),
+    ("Unlocks", "unlocks"),
+    ("Unresolved references", "unresolved"),
+)
+
+PREVIEW_QUERY_HINTS = {
+    "focus": "an event, country tag, country or focus-tree name",
+    "chain": "an event id, event name or internal event id",
+    "gui": "an event, window or scripted-GUI name",
+    "window": "a window name or its .gui file",
+}
+
+
+async def dispatch_preview(
+    bot: ChaosXBot, interaction: discord.Interaction, kind: str, query: str = "", view: str = ""
+) -> None:
+    """`/preview type:<kind>` → the existing lookup handler for that kind, unchanged.
+
+    Replaces /focus-tree, /event-chain, /tech-tree, /scripted-gui and /ui-preview (Hoops, 2026-11-29)."""
+    query = (query or "").strip()
+    if kind == "tech":
+        # The tech tree used to take `view` + optional `target`; `query` is the target now.
+        chosen = view or ("technology" if query else "summary")
+        await send_tech_lookup(bot, interaction, chosen, query)
+        return
+    if not query:
+        hint = PREVIEW_QUERY_HINTS.get(kind, "a name")
+        await interaction.response.send_message(f"Add a `query`: {hint}.", ephemeral=True)
+        return
+    handler = {
+        "focus": send_focus_tree_lookup,
+        "chain": send_event_chain_lookup,
+        "gui": send_scripted_gui_lookup,
+        "window": send_ui_preview_lookup,
+    }.get(kind)
+    if handler is None:
+        await interaction.response.send_message("Pick a preview type from the list.", ephemeral=True)
+        return
+    await handler(bot, interaction, query)
 
 
 async def send_tech_lookup(
@@ -12181,15 +12261,8 @@ class IssueFormModal(discord.ui.Modal):
                 ephemeral=True,
                 allowed_mentions=safe_allowed_mentions(),
             )
-            channel = getattr(interaction, "channel", None)
-            if channel is not None and hasattr(channel, "send"):
-                try:
-                    await channel.send(
-                        f"New {issue_type} report for **{project.name}**: <{result}>",
-                        allowed_mentions=safe_allowed_mentions(),
-                    )
-                except Exception:
-                    pass
+            # No public "New … report" line in the channel (Hoops, 2026-11-29): the reporter has the link here,
+            # and #issues stays the sticky panel plus real conversation.
             return
         message = result if result.startswith("Duplicate report:") else f"Not filed yet — {result}"
         await interaction.followup.send(
@@ -12200,7 +12273,9 @@ class IssueFormModal(discord.ui.Modal):
 
 
 class IssueOpenView(discord.ui.View):
-    """Persistent "Report an issue" button (pinned in #issues): one press, the form opens."""
+    """Persistent "Report an issue" button on the sticky #issues panel: one press, the form opens.
+
+    The panel is kept at the bottom of #issues by `sticky.StickyPanels` (no pin), see `ChaosXBot._sticky_specs`."""
 
     def __init__(self) -> None:
         super().__init__(timeout=None)
@@ -12306,7 +12381,10 @@ def register_commands(bot: ChaosXBot) -> None:
         description="Overview of agentic HOI4 modding: Mod Setup app, MCP servers, skills, portrait workflows.",
     )
     async def chaosx_modding(interaction: discord.Interaction) -> None:
-        text = modding_help_text()
+        # The release list is cached for an hour and warmed at startup; a cold cache waits briefly, never past
+        # Discord's 3 s reply window, and falls back to plain release-page links.
+        releases = await bot.tool_releases.get(timeout=1.5)
+        text = f"{modding_help_text()}\n\n{tool_releases.render_section(releases, heading='### Latest releases')}"
         parts = _chunk(text)
         first = None
         for index, part in enumerate(parts):
@@ -12383,49 +12461,32 @@ def register_commands(bot: ChaosXBot) -> None:
             after_send=show_event_visuals,
         )
 
-    @bot.tree.command(name="focus-tree", description="View a Chaos Redux focus tree by event, country tag, country, or tree name.")
-    async def chaosx_focus_tree(interaction: discord.Interaction, query: str) -> None:
-        await send_focus_tree_lookup(bot, interaction, query)
-
-    @bot.tree.command(name="event-chain", description="View an MCP-rendered Chaos Redux event-chain diagram.")
-    async def chaosx_event_chain(interaction: discord.Interaction, query: str) -> None:
-        await send_event_chain_lookup(bot, interaction, query)
-
-    @bot.tree.command(name="tech-tree", description="View an MCP-rendered Chaos Redux technology tree.")
-    @app_commands.choices(
-        view=[
-            app_commands.Choice(name="Overview", value="summary"),
-            app_commands.Choice(name="By folder", value="folder"),
-            app_commands.Choice(name="Dependencies", value="dependencies"),
-            app_commands.Choice(name="Single technology", value="technology"),
-            app_commands.Choice(name="Doctrine", value="doctrine"),
-            app_commands.Choice(name="Exclusive branches", value="exclusive"),
-            app_commands.Choice(name="Bonuses", value="bonuses"),
-            app_commands.Choice(name="Grants", value="grants"),
-            app_commands.Choice(name="Unlocks", value="unlocks"),
-            app_commands.Choice(name="Unresolved references", value="unresolved"),
-        ]
+    @bot.tree.command(
+        name="preview",
+        description="Render a focus tree, event chain, tech tree, scripted GUI or interface window from the mod files.",
     )
-    async def chaosx_tech_tree(
+    @app_commands.describe(
+        type="What to render",
+        query="Event, country, tree, window or file name (tech tree: folder or technology id)",
+        view="Tech tree only: which view (default Overview)",
+    )
+    @app_commands.choices(
+        type=[app_commands.Choice(name=label, value=value) for label, value in server_map.PREVIEW_TYPES],
+        view=[app_commands.Choice(name=label, value=value) for label, value in TECH_VIEW_CHOICES],
+    )
+    async def chaosx_preview(
         interaction: discord.Interaction,
-        view: app_commands.Choice[str],
-        target: str = "",
+        type: app_commands.Choice[str],
+        query: str = "",
+        view: app_commands.Choice[str] | None = None,
     ) -> None:
-        await send_tech_lookup(bot, interaction, view.value, target)
-
-    @bot.tree.command(name="ui-preview", description="View an offline MCP preview of any Chaos Redux interface window.")
-    @app_commands.describe(query="A window name, or the name of its .gui file")
-    async def chaosx_ui_preview(interaction: discord.Interaction, query: str) -> None:
-        await send_ui_preview_lookup(bot, interaction, query)
+        """One entry point for the five render commands (Hoops, 2026-11-29: fewer commands)."""
+        await dispatch_preview(bot, interaction, type.value, query, view.value if view else "")
 
     @bot.tree.command(name="docs", description="Search the HOI4 modding documentation (game docs and the Paradox wiki).")
     @app_commands.describe(query="A script token or a few words, for example ai_will_do or scripted gui visible")
     async def chaosx_docs(interaction: discord.Interaction, query: str) -> None:
         await send_docs_lookup(bot, interaction, query)
-
-    @bot.tree.command(name="scripted-gui", description="View an offline MCP preview of a Chaos Redux scripted GUI.")
-    async def chaosx_scripted_gui(interaction: discord.Interaction, query: str) -> None:
-        await send_scripted_gui_lookup(bot, interaction, query)
 
     @bot.tree.command(name="scenario", description="Look up a triggerable scenario by SCN ID or name.")
     async def chaosx_scenario(interaction: discord.Interaction, scenario: str) -> None:
@@ -12441,9 +12502,15 @@ def register_commands(bot: ChaosXBot) -> None:
     async def chaosx_cluster(interaction: discord.Interaction, cluster: str) -> None:
         await send_scripted_response(bot, interaction, command_name="chaosx cluster", summary=cluster, render=lambda: bot.knowledge.cluster(cluster))
 
-    @bot.tree.command(name="status", description="Show Chaos Redux catalog totals and breakdowns.")
+    @bot.tree.command(name="status", description="Chaos Redux catalog totals, plus each modding tool's latest release.")
     async def chaosx_status(interaction: discord.Interaction) -> None:
-        await send_scripted_response(bot, interaction, command_name="chaosx status", summary="global", render=bot.knowledge.status)
+        async def render_status() -> str:
+            catalog, tools = await asyncio.gather(
+                asyncio.to_thread(bot.knowledge.status), bot.tool_releases.section()
+            )
+            return f"{catalog.rstrip()}\n\n{tools}"
+
+        await send_scripted_response(bot, interaction, command_name="chaosx status", summary="global", render=render_status)
 
     @bot.tree.command(name="tiers", description="Chaos tiers: the server leaderboard and your own tier.")
     @app_commands.describe(scope="Which leaderboard to open")
@@ -12470,22 +12537,6 @@ def register_commands(bot: ChaosXBot) -> None:
         # The panel owns its own button row, so the dynamic suggestions ride in a private follow-up
         # (Hoops, 2026-09-23: options at the bottom, suggested by the bot).
         await send_suggested_followup(bot, interaction)
-
-    @bot.tree.command(
-        name="testing",
-        description="What is marked for testing, and the ballot for what gets tested next.",
-    )
-    async def chaosx_testing(interaction: discord.Interaction) -> None:
-        await send_scripted_response(
-            bot,
-            interaction,
-            command_name="chaosx testing",
-            summary="queue",
-            render=bot.knowledge.testing_queue,
-            view=TestingVoteOpenView(bot, timeout=None),
-        )
-        await send_suggested_followup(bot, interaction)
-
 
     @bot.tree.command(name="suggestion", description="Draft a clearer review note of your rough suggestion.")
     async def chaosx_suggestion(interaction: discord.Interaction, suggestion: str) -> None:
@@ -12645,6 +12696,21 @@ def register_commands(bot: ChaosXBot) -> None:
             )
         elif timing_box:
             print(f"[chaosx] playtest schedule {playtest_id}: no parsable timing in the draft")
+
+    @playtest.command(
+        name="queue",
+        description="What is marked for testing, and the ballot for what gets tested next.",
+    )
+    async def playtest_queue(interaction: discord.Interaction) -> None:
+        await send_scripted_response(
+            bot,
+            interaction,
+            command_name="chaosx playtest queue",
+            summary="queue",
+            render=bot.knowledge.testing_queue,
+            view=TestingVoteOpenView(bot, timeout=None),
+        )
+        await send_suggested_followup(bot, interaction)
 
     @playtest.command(name="report", description="Record informal playtest observations.")
     async def playtest_report(interaction: discord.Interaction, observation: str, event_id: str = "") -> None:

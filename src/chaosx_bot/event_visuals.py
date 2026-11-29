@@ -284,7 +284,7 @@ class ScriptedGuiCatalog:
 
 
 class UiWindowCatalog:
-    """Top-level windows of ``interface/*.gui``: the previews ``/scripted-gui`` cannot reach."""
+    """Top-level windows of ``interface/*.gui``: the previews ``/preview type:Scripted GUI`` cannot reach."""
 
     def __init__(self, repo: Path) -> None:
         self.repo = repo

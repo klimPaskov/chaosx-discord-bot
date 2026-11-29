@@ -204,7 +204,7 @@ class Settings(BaseSettings):
     event_chain_graphviz_dpi: int = Field(default=192, ge=96, le=300)
     scripted_gui_previews_enabled: bool = Field(default=True, description="Attach MCP-rendered offline scripted-GUI previews")
     reference_lookup_enabled: bool = Field(default=True, description="Answer /docs from the HOI4 Agent Tools documentation search (game docs and Paradox wiki)")
-    ui_preview_enabled: bool = Field(default=True, description="Answer /ui-preview with an MCP-rendered preview of any interface window")
+    ui_preview_enabled: bool = Field(default=True, description="Answer /preview type:Interface window with an MCP-rendered preview of any interface window")
     scripted_gui_max_previews: int = Field(default=2, ge=1, le=6)
     scripted_gui_preview_width: int = Field(default=1920, ge=320, le=3840)
     scripted_gui_preview_height: int = Field(default=1080, ge=200, le=2160)
@@ -249,6 +249,17 @@ class Settings(BaseSettings):
     issues_channel_id: int = Field(
         default=1490285093955309850,
         description="#issues: problem reports get a support answer without a mention, like #help-center",
+    )
+    sticky_panels_enabled: bool = Field(
+        default=True,
+        description="Keep the Report an issue panel as the newest message in #issues (sticky.py; re-posted after quiet)",
+    )
+    sticky_quiet_seconds: float = Field(
+        default=90.0, description="Seconds of quiet in a sticky channel before the panel is re-posted at the bottom"
+    )
+    server_text_sync_enabled: bool = Field(
+        default=True,
+        description="Edit the managed #info posts (server_map.MANAGED_MESSAGES) on startup and daily when they differ",
     )
     auto_issue_enabled: bool = Field(
         default=True,

@@ -13,7 +13,7 @@ What changes on the VPS when the bot moves from `hoi4-agent-tools@1.2.0` to 4.12
 - `CHAOSX_FOCUS_MCP_WORKSPACE_NAME` (default `chaos_redux`) is now passed straight to the tools, so it must be the mod folder's name or the workspace `id` in the server config. `CHAOSX_FOCUS_MCP_WORKSPACE_ID` still wins when set.
 - Optional: `CHAOSX_FOCUS_MCP_STATE_DIR=/var/lib/chaosx/mcp-state` (any folder the bot's user can write) keeps the server's analysis cache across restarts. Measured on the real mod: the first event-chain render after a start takes about 170 s with a cold cache and about 50 s with a warm one. Rendered images still go to a disposable folder.
 - Optional: `CHAOSX_FOCUS_MCP_PLUGINS` overrides the plugin path (see 4). Leave it empty to use the vault.
-- New switches, both default on: `CHAOSX_REFERENCE_LOOKUP_ENABLED` (`/docs`) and `CHAOSX_UI_PREVIEW_ENABLED` (`/ui-preview`).
+- New switches, both default on: `CHAOSX_REFERENCE_LOOKUP_ENABLED` (`/docs`) and `CHAOSX_UI_PREVIEW_ENABLED` (`/preview type:Interface window`).
 
 ## 3. The server config file
 
@@ -34,7 +34,7 @@ The two private tools live in the vault, not in npm: `hoi4-agent-tools-plugin/ch
 
 ## 5. Restart
 
-Restart the bot service. The new `/docs` and `/ui-preview` commands register on start. Graphviz (`dot`) is unchanged.
+Restart the bot service. The `/docs` and `/preview` commands register on start. Graphviz (`dot`) is unchanged.
 
 ## Rollback
 
