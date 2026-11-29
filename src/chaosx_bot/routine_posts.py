@@ -41,12 +41,12 @@ class RoutinePostSpec:
     name: str  # automation name; also the /admin automation handle
     label: str
     description: str
-    kind: str  # "weekly" | "release"
+    kind: str  # "weekly" | "release" | "interval" (anything not weekly polls every interval_hours)
     weekday: int = 0  # 0 = Monday (for weekly posts)
     hour_utc: int = 12  # slot hour in UTC
     interval_hours: int = 6  # how often to look for new signal (release posts)
     channel_setting: str = "routine_posts_channel_id"
-    delivery: str = "channel"  # "channel" | "owner_dm"
+    delivery: str = "channel"  # "channel" | "owner_dm" | "reporter_dm"
 
 
 DEV_DIGEST = RoutinePostSpec(
@@ -100,7 +100,40 @@ TOOL_RELEASES = RoutinePostSpec(
     channel_setting="routine_release_channel_id",
 )
 
-ROUTINE_POSTS: tuple[RoutinePostSpec, ...] = (DEV_DIGEST, RELEASE_POSTS, TOOL_RELEASES, SERVER_INTEL)
+FEEDBACK_GAPS = RoutinePostSpec(
+    name="routine_feedback_gaps",
+    label="Weekly help center gaps",
+    description=(
+        "Weekly note in #moderator-only: 👎 answers, repeated or unanswered help-center questions, written "
+        "corrections to ChaosX, and which README likely lacks the answer. Silent when the week brought nothing new."
+    ),
+    kind="weekly",
+    weekday=6,  # Sunday
+    hour_utc=17,
+    channel_setting="moderator_channel_id",
+)
+
+ISSUE_FOLLOWUP = RoutinePostSpec(
+    name="routine_issue_followup",
+    label="Issue follow-up DMs",
+    description=(
+        "Checks the GitHub issues filed from Discord every few hours and DMs the reporter once when one is closed "
+        "as completed. Never posts in a channel; skipped silently when the member's DMs are closed."
+    ),
+    kind="interval",
+    interval_hours=3,
+    channel_setting="reporter_dm",
+    delivery="reporter_dm",
+)
+
+ROUTINE_POSTS: tuple[RoutinePostSpec, ...] = (
+    DEV_DIGEST,
+    RELEASE_POSTS,
+    TOOL_RELEASES,
+    SERVER_INTEL,
+    FEEDBACK_GAPS,
+    ISSUE_FOLLOWUP,
+)
 
 DIGEST_WINDOW_DAYS = 7
 MAX_NOTABLE_COMMITS = 12
