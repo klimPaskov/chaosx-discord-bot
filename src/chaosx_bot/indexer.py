@@ -507,6 +507,65 @@ def catalog_fingerprint(repo: Path) -> str:
     return digest.hexdigest() if found else "missing"
 
 
+_DOC_UPSERT = """
+    INSERT INTO source_docs(path, source_class, file_type, commit_sha, mtime, content_hash, indexed_at, content)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(path) DO UPDATE SET
+        source_class = excluded.source_class, file_type = excluded.file_type, commit_sha = excluded.commit_sha,
+        mtime = excluded.mtime, content_hash = excluded.content_hash, indexed_at = excluded.indexed_at,
+        content = excluded.content
+"""
+
+
+class _DocWriter:
+    """Writes a full rebuild as upserts of new or changed documents only, committed in short batches.
+
+    The rebuild used to DELETE every document and insert ~55k again inside ONE transaction. On the 1 GB host that
+    held the write lock for ~25 minutes, so every bot write (audit rows, the guard, the activity rollup, votes, even
+    startup) failed with ``database is locked`` (2026-11-29). Now unchanged documents are skipped, changed ones are
+    upserted (the FTS triggers keep search in step), vanished ones are deleted, and the lock is released every
+    ``BATCH`` rows. Search keeps serving the old rows until each is replaced, never an empty index.
+    """
+
+    BATCH = 200
+
+    def __init__(self, conn: sqlite3.Connection, commit_sha: str, indexed_at: float) -> None:
+        self.conn = conn
+        self.commit_sha = commit_sha
+        self.indexed_at = indexed_at
+        self.existing = {
+            str(path): (str(digest), str(source_class))
+            for path, digest, source_class in conn.execute("SELECT path, content_hash, source_class FROM source_docs")
+        }
+        conn.commit()
+        self.seen: set[str] = set()
+        self.pending = 0
+        self.written = 0
+
+    def add(self, path: str, source_class: str, file_type: str, mtime: float, text: str) -> None:
+        digest = hash_text(text)
+        self.seen.add(path)
+        if self.existing.get(path) == (digest, source_class):
+            return
+        self.conn.execute(
+            _DOC_UPSERT, (path, source_class, file_type, self.commit_sha, mtime, digest, self.indexed_at, text)
+        )
+        self.written += 1
+        self.pending += 1
+        if self.pending >= self.BATCH:
+            self.conn.commit()
+            self.pending = 0
+
+    def finish(self) -> int:
+        self.conn.commit()
+        gone = [path for path in self.existing if path not in self.seen]
+        for start in range(0, len(gone), self.BATCH):
+            self.conn.executemany("DELETE FROM source_docs WHERE path = ?", [(path,) for path in gone[start : start + self.BATCH]])
+            self.conn.commit()
+        self.pending = 0
+        return len(gone)
+
+
 def rebuild_index(
     repo: Path,
     db_path: Path,
@@ -529,7 +588,7 @@ def rebuild_index(
     indexed_at = time()
     conn = connect(db_path)
     with conn:
-        conn.execute("DELETE FROM source_docs")
+        writer = _DocWriter(conn, commit, indexed_at)
         docs = 0
         repo_docs = 0
         vault_docs = 0
@@ -538,13 +597,7 @@ def rebuild_index(
             if not text:
                 continue
             rel = path.relative_to(repo).as_posix()
-            conn.execute(
-                """
-                INSERT INTO source_docs(path, source_class, file_type, commit_sha, mtime, content_hash, indexed_at, content)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (rel, source_class_for(rel), path.suffix.lower().lstrip("."), commit, path.stat().st_mtime, hash_text(text), indexed_at, text),
-            )
+            writer.add(rel, source_class_for(rel), path.suffix.lower().lstrip("."), path.stat().st_mtime, text)
             docs += 1
             repo_docs += 1
         if vault:
@@ -554,13 +607,7 @@ def rebuild_index(
                     continue
                 rel = path.relative_to(vault).as_posix()
                 public_path = f"vault/{rel}"
-                conn.execute(
-                    """
-                    INSERT INTO source_docs(path, source_class, file_type, commit_sha, mtime, content_hash, indexed_at, content)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (public_path, vault_source_class_for(rel), path.suffix.lower().lstrip("."), commit, path.stat().st_mtime, hash_text(text), indexed_at, text),
-                )
+                writer.add(public_path, vault_source_class_for(rel), path.suffix.lower().lstrip("."), path.stat().st_mtime, text)
                 docs += 1
                 vault_docs += 1
         qoder_docs = 0
@@ -571,13 +618,7 @@ def rebuild_index(
                     continue
                 rel = path.relative_to(qoder).as_posix()
                 public_path = f"qoder/{rel}"
-                conn.execute(
-                    """
-                    INSERT INTO source_docs(path, source_class, file_type, commit_sha, mtime, content_hash, indexed_at, content)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (public_path, qoder_source_class_for(rel), path.suffix.lower().lstrip("."), commit, path.stat().st_mtime, hash_text(text), indexed_at, text),
-                )
+                writer.add(public_path, qoder_source_class_for(rel), path.suffix.lower().lstrip("."), path.stat().st_mtime, text)
                 docs += 1
                 qoder_docs += 1
         tooling_docs = 0
@@ -594,15 +635,10 @@ def rebuild_index(
                     pieces = [(rel, text)]
                 for piece_rel, piece_text in pieces:
                     public_path = f"tooling/{name}/{piece_rel}"
-                    conn.execute(
-                        """
-                        INSERT INTO source_docs(path, source_class, file_type, commit_sha, mtime, content_hash, indexed_at, content)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (public_path, "tooling_doc", file_type, commit, path.stat().st_mtime, hash_text(piece_text), indexed_at, piece_text),
-                    )
+                    writer.add(public_path, "tooling_doc", file_type, path.stat().st_mtime, piece_text)
                     docs += 1
                     tooling_docs += 1
+        writer.finish()
         events = _load_events(conn, catalog_root, indexed_at)
         scenarios = _load_scenarios(conn, catalog_root, indexed_at)
         clusters = _load_clusters(conn, catalog_root, indexed_at)

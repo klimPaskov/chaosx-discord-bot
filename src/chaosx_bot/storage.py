@@ -408,6 +408,20 @@ class Store:
             await db.close()
 
     async def init(self) -> None:
+        # A maintenance writer (an index rebuild, a backfill) can hold the write lock longer than the 30 s busy
+        # timeout. Startup used to die with "database is locked" and systemd restarted the bot three times in a
+        # row (2026-11-29); wait for the writer instead.
+        for attempt in range(1, 41):
+            try:
+                await self._init_once()
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or attempt == 40:
+                    raise
+                print(f"[storage] database busy at startup (attempt {attempt}); waiting", flush=True)
+                await asyncio.sleep(15)
+
+    async def _init_once(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as db:
             # WAL lets maintenance writers and live commands share the file instead of queueing behind

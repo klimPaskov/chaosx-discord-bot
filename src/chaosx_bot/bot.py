@@ -384,6 +384,8 @@ from . import welcome
 from . import help_center
 from . import projects
 from . import community_vote
+from . import doc_watch
+from . import topic_guides
 from . import auto_issues
 from . import feedback_loop
 from .answer_panel import build_answer_panel, suggest_actions
@@ -2549,7 +2551,9 @@ class ChaosXBot(discord.Client):
         """Identity facts plus live state for one ask. Never let either half break the answer."""
         identity = self.server_facts_block() if always_identity else self.server_facts_for_request(request)
         live = await self.live_facts_for_request(request, requester_id=requester_id)
-        return "\n\n".join(part for part in (identity, live) if part)
+        # Owner-approved topic briefs (e.g. the 3D unit workflow), only when the question is about that topic.
+        guide = topic_guides.guide_for(request)
+        return "\n\n".join(part for part in (identity, live, guide) if part)
 
     def members_block(self) -> str:
         """Prompt-ready member directory; kicks a background refresh when stale."""
@@ -3192,6 +3196,96 @@ class ChaosXBot(discord.Client):
             except Exception as exc:  # noqa: BLE001
                 print(f"[emoji] refresh failed: {type(exc).__name__}: {exc}", flush=True)
 
+    # ------------------------------------------------------------------ 3D workflow forum post (doc_watch.py)
+    async def _doc_watch_model(self, system: str, prompt: str) -> str:
+        result = await _public_model_completion(
+            bot=self,
+            system=system,
+            prompt=prompt,
+            model=self.settings.ask_model,
+            reasoning_effort="low",
+            timeout_seconds=min(180, self.settings.hermes_timeout_seconds),
+            activity_label="3D docs watch",
+        )
+        return result.stdout or ""
+
+    async def _doc_watch_thread(self) -> discord.Thread | None:
+        """The managed 3D post: stored id, else an existing post with the same title, else a new post."""
+        forum = self.get_channel(doc_watch.FORUM_CHANNEL_ID) or await self.fetch_channel(doc_watch.FORUM_CHANNEL_ID)
+        if not isinstance(forum, discord.ForumChannel):
+            return None
+        thread_id = await doc_watch.post_thread_id(self.store)
+        if thread_id:
+            try:
+                thread = self.get_channel(thread_id) or await self.fetch_channel(thread_id)
+                if isinstance(thread, discord.Thread):
+                    return thread
+            except discord.NotFound:
+                pass
+        candidates = list(forum.threads)
+        async for archived in forum.archived_threads(limit=100):
+            candidates.append(archived)
+        for thread in candidates:
+            if thread.name.strip().casefold() == doc_watch.POST_TITLE.casefold() or (
+                "3d" in thread.name.casefold() and int(thread.owner_id or 0) == int(self.user.id if self.user else 0)
+            ):
+                await doc_watch.remember_thread(self.store, thread.id)
+                return thread
+        tags = {tag.name.casefold(): tag for tag in forum.available_tags}
+        if "3d" not in tags and len(forum.available_tags) < 20:
+            new_tags = [*forum.available_tags, discord.ForumTag(name="3D")]
+            forum = await forum.edit(available_tags=new_tags, reason="Tag for the 3D workflow post")
+            tags = {tag.name.casefold(): tag for tag in forum.available_tags}
+        applied = [tags[name.casefold()] for name in doc_watch.TAG_NAMES if name.casefold() in tags]
+        content = doc_watch.render_post(await doc_watch.updates(self.store))
+        embed = discord.Embed(title=doc_watch.EMBED_TITLE, description=doc_watch.links_text())
+        created = await forum.create_thread(
+            name=doc_watch.POST_TITLE,
+            content=content,
+            embed=embed,
+            applied_tags=applied,
+            allowed_mentions=discord.AllowedMentions.none(),
+            reason="3D workflow post",
+        )
+        await doc_watch.remember_thread(self.store, created.thread.id)
+        print(f"[doc-watch] created the 3D post {created.thread.id}", flush=True)
+        return created.thread
+
+    async def sync_doc_watch_post(self) -> str:
+        """Make the 3D post match the code and the stored updates; edits only when something differs."""
+        thread = await self._doc_watch_thread()
+        if thread is None:
+            return "no forum"
+        content = doc_watch.render_post(await doc_watch.updates(self.store))
+        starter = await thread.fetch_message(thread.id)
+        current_embed = starter.embeds[0].description if starter.embeds else ""
+        if starter.content == content and current_embed == doc_watch.links_text():
+            return "unchanged"
+        if thread.archived:
+            await thread.edit(archived=False)
+        await starter.edit(
+            content=content,
+            embed=discord.Embed(title=doc_watch.EMBED_TITLE, description=doc_watch.links_text()),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return "edited"
+
+    async def _doc_watch_loop(self) -> None:
+        roots = dict(parse_extra_roots(self.settings.extra_knowledge_roots))
+        root = roots.get(doc_watch.TOOLING_ROOT)
+        await asyncio.sleep(90)  # after the startup work
+        while not self.is_closed():
+            try:
+                result = await doc_watch.check(self.store, Path(root) if root else None, self._doc_watch_model)
+                if result["changed"]:
+                    print(f"[doc-watch] {result}", flush=True)
+                state = await self.sync_doc_watch_post()
+                if state != "unchanged" or result.get("update"):
+                    print(f"[doc-watch] post {state}", flush=True)
+            except Exception as exc:  # noqa: BLE001 - a GitHub or Discord hiccup must not end the loop
+                print(f"[doc-watch] round failed: {type(exc).__name__}: {exc}", flush=True)
+            await asyncio.sleep(3600)
+
     async def on_guild_emojis_update(self, guild: discord.Guild, before: Any, after: Any) -> None:
         """Hoops adding or removing an icon takes effect without a restart."""
         custom_emoji.refresh()
@@ -3222,6 +3316,8 @@ class ChaosXBot(discord.Client):
             self._mcp_warm_task = asyncio.create_task(
                 self._warm_mcp_session(), name="chaosx-mcp-warmup"
             )
+        if getattr(self, "_doc_watch_task", None) is None or self._doc_watch_task.done():
+            self._doc_watch_task = asyncio.create_task(self._doc_watch_loop(), name="chaosx-doc-watch")
         if self._activity_task is None or self._activity_task.done():
             asyncio.create_task(self.start_voice_chat(), name="chaosx-voice-start")
             self._activity_task = asyncio.create_task(
