@@ -863,11 +863,33 @@ class Store:
             cur = await db.execute(
                 "SELECT playtest_id, created_at, guild_id, channel_id, target, start_time, "
                 "duration_minutes, voice, build, status FROM playtest_records "
-                "WHERE guild_id = ? AND start_time NOT IN ('', 'AI draft', 'draft') "
+                "WHERE guild_id = ? AND start_time NOT IN ('', 'AI draft', 'draft') AND status != 'cancelled' "
                 "ORDER BY start_time DESC LIMIT ?",
                 (guild_id, max(1, min(limit, 100))),
             )
             return [dict(row) for row in await cur.fetchall()]
+
+    async def open_playtests(self, *, guild_id: int | None, limit: int = 200) -> list[dict]:
+        """Playtest drafts that can still be cancelled (not reported, not already cancelled), newest first."""
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute(
+                "SELECT playtest_id, created_at, guild_id, target, start_time, status FROM playtest_records "
+                "WHERE (guild_id = ? OR ? IS NULL) AND status NOT IN ('cancelled', 'reported') "
+                "ORDER BY created_at DESC LIMIT ?",
+                (guild_id, guild_id, max(1, min(limit, 1000))),
+            )
+            return [dict(row) for row in await cur.fetchall()]
+
+    async def cancel_playtest(self, *, playtest_id: str) -> bool:
+        """Mark a playtest draft cancelled; the reminder/result automation skips cancelled rows."""
+        async with self._connect() as db:
+            cur = await db.execute(
+                "UPDATE playtest_records SET status = 'cancelled' WHERE playtest_id = ? AND status != 'cancelled'",
+                (playtest_id,),
+            )
+            await db.commit()
+            return (cur.rowcount or 0) > 0
 
     async def mark_playtest_automation(self, *, playtest_id: str, kind: str) -> None:
         async with self._connect() as db:

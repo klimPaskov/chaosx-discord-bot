@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import signal
+import sys
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -554,7 +555,9 @@ async def _temporary_reasoning_effort(config_path: Path, effort: str | None):
     ChaosX ask runs from racing this profile config.
     """
     effort = (effort or "").strip().lower()
-    if not effort:
+    if not effort or not config_path.is_file():
+        # No profile config (e.g. a host without the Hermes CLI): nothing to override. Reading it anyway raised
+        # FileNotFoundError out of every owner command that still reached this path.
         yield
         return
     async with _CONFIG_LOCK:
@@ -576,6 +579,24 @@ async def _temporary_reasoning_effort(config_path: Path, effort: str | None):
             config_path.write_text(original, encoding="utf-8")
 
 
+HERMES_UNAVAILABLE_RC = 127
+HERMES_UNAVAILABLE_MESSAGE = (
+    "The Hermes CLI is not installed on this host, so this tool-enabled step did not run. Nothing was changed."
+)
+
+
+def hermes_cli_available(hermes_bin: Path | str) -> bool:
+    """Whether the configured Hermes CLI can actually be executed here."""
+    raw = str(hermes_bin or "").strip()
+    if not raw:
+        return False
+    path = Path(raw).expanduser()
+    if path.is_file() and os.access(path, os.X_OK):
+        return True
+    # A bare command name ("hermes") resolves through PATH.
+    return os.sep not in raw and shutil.which(raw) is not None
+
+
 async def run_hermes(
     *,
     hermes_bin: Path,
@@ -593,6 +614,15 @@ async def run_hermes(
     progress_callback: ProgressCallback | None = None,
 ) -> HermesResult:
     digest = prompt_hash(prompt)
+    if not hermes_cli_available(hermes_bin):
+        # One clear line instead of a FileNotFoundError traceback for every remaining caller.
+        print(f"[hermes_bridge] {activity_label}: Hermes CLI missing ({hermes_bin}); skipped", file=sys.stderr, flush=True)
+        return HermesResult(
+            prompt_hash=digest,
+            returncode=HERMES_UNAVAILABLE_RC,
+            stdout="",
+            stderr=HERMES_UNAVAILABLE_MESSAGE,
+        )
     cmd = [str(hermes_bin), "--profile", profile, "chat", "-q", prompt, "--quiet"]
     if ignore_rules:
         cmd.append("--ignore-rules")

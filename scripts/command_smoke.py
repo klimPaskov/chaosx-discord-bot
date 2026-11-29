@@ -273,6 +273,7 @@ CASES: list[tuple[str, dict, str]] = [
     ("admin memory-search", {"term": "chaos"}, "owner"),
     ("admin permissions-audit", {}, "owner"),
     ("admin jobs", {}, "owner"),
+    ("admin jobs", {"action": "cancel", "job": "chaosx-memory-maintenance"}, "owner"),  # refused: not safe to stop
     # Deliberately NOT executed (side effects on the live service): admin restart, admin scan-history.
     ("member-denied: admin health", {}, "member"),
 ]

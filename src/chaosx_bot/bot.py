@@ -135,6 +135,7 @@ from .event_visuals import (
 from .event_note_ops import (
     EventNoteError,
     build_admin_event_idea_prompt,
+    event_idea_reference_context,
     build_admin_event_improvement_prompt,
     create_generated_event_note,
     next_available_event_id,
@@ -194,6 +195,7 @@ from .hermes_bridge import (
     redact_public_reasoning,
     strip_tool_call_markup,
     run_hermes,
+    HERMES_UNAVAILABLE_RC,
     AUTO_SCAN_ANSWER_BOUNDARY,
     AUTO_SCAN_BANTER_BOUNDARY,
     AUTO_SCAN_WARNING_BOUNDARY,
@@ -376,6 +378,7 @@ from . import bot_spam_banter, chat_gate, knowledge_gaps, member_memory, moderat
 from . import tooling_sync
 from . import server_map, sticky, tool_releases
 from . import server_live
+from . import owner_ops
 from . import server_ops
 from . import welcome
 from . import help_center
@@ -2077,9 +2080,13 @@ def _stable_id(prefix: str, *parts: object) -> str:
     return f"{prefix}-{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:12]}"
 
 
-def build_playtest_schedule_prompt(*, request: str, playtest_id: str) -> str:
+def build_playtest_schedule_prompt(*, request: str, playtest_id: str, now: datetime | None = None) -> str:
+    # The direct model API has no clock: "tomorrow 8pm" can only resolve against a stated current time.
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    local = current + timedelta(hours=3)
     return f"""/playtest schedule natural_request={request!r}
 Draft ID: {playtest_id}
+Current time: {current.strftime('%A %Y-%m-%d %H:%M')} UTC ({local.strftime('%A %Y-%m-%d %H:%M')} in Hoops' local time, UTC+3).
 
 You are helping Hoops plan a Chaos Redux playtest from one natural-language request.
 Use Hoops' local time (UTC+3) when the request gives relative or local timing unless the request states another timezone.
@@ -2099,6 +2106,26 @@ Use an empty string for start_iso only if the request contains no usable timing 
 
 Do not actually create Discord Scheduled Events, public posts, GitHub issues, files, or reminders from this command. Draft only.
 """
+
+
+def _catalog_event_lines(db_path: Path | str, limit: int = 2000) -> list[str]:
+    """`id name (type)` for every catalog event, read-only; empty when the index is unavailable."""
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+        try:
+            rows = conn.execute(
+                "SELECT event_id, name, type FROM catalog_events ORDER BY CAST(event_id AS INTEGER), event_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    lines = []
+    for event_id, name, kind in rows:
+        label = f"{event_id} {name or ''}".strip()
+        lines.append(f"{label} ({kind})" if kind else label)
+    return lines
 
 
 def _event_label(event_id: str) -> str:
@@ -2149,7 +2176,7 @@ Use this only for private owner tools. If you are unsure, use `/admin ask` and w
 - `/admin ask request:<text>` — the command you will usually use. Ask it to check Chaos Redux, explain bot/server state, fetch and analyze recent channel/user messages, summarize tester reports, draft Codex handoffs, or decide what should be done next. It remembers recent owner/admin requests in this same channel/thread as broad follow-up context, not as per-reply chain memory. Say `reset context` to clear that follow-up memory. It uses the stronger private model path.
 
 ### Event idea tools
-- `/admin event-idea` — use the stronger private model to mine the repo and Chaos Redux vault for connections, generate one structured event idea, assign the next available numeric event ID, and save `<id> - <event name>.md` under `Events/Event Specs/`. It refreshes vault indexes but does **not** post the idea to the public event-ideas forum.
+- `/admin event-idea` — the private model reads the vault's event notes and the mod's event catalog (supplied by the bot) for connections, generate one structured event idea, assign the next available numeric event ID, and save `<id> - <event name>.md` under `Events/Event Specs/`. It refreshes vault indexes but does **not** post the idea to the public event-ideas forum.
 - `/admin ideas action:<list|counts|panel|status|promote>` — the community idea pipeline. `list` shows the queue, `counts` the health line, `panel` posts the public board in the ideas channel, `status submission_id:<n> status:<planned|building|shipped|declined> note:<text>` moves an idea (and pays the staged chaos), and `promote submission_id:<n>` turns an accepted community idea into the next numbered spec under `Events/Event Specs/`. The same status moves are available as owner-only buttons on each idea's own forum post.
 - `/admin event-improvement event_id:<id>` — autonomously improve an existing event note while keeping it as a rough idea collection. It mines the repo and vault to expand thin sections and draw relevant connections, but it does not turn the note into a full specification or add planning/coding guidance.
 
@@ -2159,14 +2186,15 @@ Use this only for private owner tools. If you are unsure, use `/admin ask` and w
 - `/admin processes` — show the live ChaosX launcher/bot/child process tree plus active Hermes model runs, PIDs, model, reasoning effort, phase, and elapsed time without exposing prompts or secrets.
 - `/admin restart` — safely restart the ChaosX systemd service. Flag and leader artwork refreshes automatically on each focus request, so this is only for restarting the bot itself.
 - `/admin validate-workbook` — validate the authoritative XLSX for duplicate/invalid IDs, missing required fields, evolution gaps, and broken event/cluster references.
-- `/admin reindex` — refresh ChaosX's local Chaos Redux catalog/search database. Use if `/event`, `/scenario`, `/cluster`, `/status`, or `/playtest queue` looks stale after spreadsheet/docs changes.
-- `/admin sync` — resync slash commands with Discord. Use after I change command names/options and Discord still shows the old version.
+- `/admin sync [mode:plan]` — pull the mod, vault and tooling repos now and rebuild the search index only if something changed (the nightly refresh, on demand). Reports the result and the last log lines; `mode:plan` only describes it.
+- `/admin reindex [scope:plan]` — force a full rebuild of the catalog/search index in the background (~25 min). Use if `/event`, `/scenario`, `/cluster`, `/status`, or `/playtest queue` looks stale after spreadsheet/docs changes; `scope:plan` only describes it.
 
 ### Playtest scheduling
 - `/playtest schedule request:<plain English>` — owner-only, AI-powered playtest planner. Type one normal sentence; ChaosX will infer target/time/duration/build/voice when possible, store a local draft, and return a private playtest plan plus a ready-to-post Discord message. It does **not** create a Discord Scheduled Event, public post, reminder, or GitHub issue by itself.
   - Example: `/playtest schedule request:Test Fury tomorrow 8pm for 90 minutes in voice, latest Steam build`
   - Example: `/playtest schedule request:Plan a weekend multiplayer test for zombie outbreak and Soviet collapse, ask testers to report crashes and balance issues`
   - If you like the draft, confirm the exact action through `/admin ask`, e.g. `create the Discord Scheduled Event from this playtest draft and post the reminder in <channel>`.
+- `/playtest cancel event:<draft id | Discord event id | name>` — cancels the matching playtest draft (its reminders stop) and/or Discord scheduled event. Ambiguous matches cancel nothing and list the candidates.
 
 ### Chaos tiers / activity
 - `/admin tiers action:show` — current chaos-tier standings (all time plus the last seven days) with the rollup cursor and the tier ladder.
@@ -2184,8 +2212,8 @@ Use this only for private owner tools. If you are unsure, use `/admin ask` and w
 - `/admin autoscan action:list|answers|warnings [limit:<n>]` — owner-only viewer for model-generated auto-scan answers, warnings, shadow decisions, and rate-limited scan events.
 - `/admin user-memory [user:<name or ID>] [public:<bool>]` — owner-only viewer for saved per-user memory (profile summarizations only; recent raw messages stay internal). With no user, dumps summaries for every user in the database that has memory saved (users who have never sent messages are skipped, always ephemeral). With a specific user, the optional `public:true` posts the answer as a normal channel message instead of ephemeral; user mentions are clickable so you can open their profile.
 - `/admin scan-history [limit:<n>]` — owner-only backfill: reads all readable channel/thread history in the server, captures it into conversation memory, and force-builds user profiles in the background (deduped, so it is safe to rerun). Results are posted to the command channel when finished.
-- `/admin jobs action:list` — checks tracked automation/job records. Use only if an expected reminder, digest, or webhook result did not appear.
-- `/admin permissions-audit` — reviews bot/server/GitHub permissions for risky or excessive access. Use after invite/role/permission changes.
+- `/admin jobs [action:cancel job:<name>]` — the bot's loops, automations, routine posts, the knowledge-refresh timer/units and running MCP/rebuild processes. `cancel` stops only what is safe to stop (refresh, reindex, history backfill, playtest synthesis).
+- `/admin permissions-audit` — Discord roles with Administrator/Manage Server/Roles/Channels/Ban/Kick/Mention Everyone, channels whose @everyone overwrites allow those, and whether the bot's role sits above the roles it manages. Use after invite/role/permission changes.
 
 Removed from your command surface: config dumps, rollback drafts, separate Hermes routing, separate server groups, and tiny role-management commands. Use `/admin ask` instead if you ever need that kind of inspection.
 """
@@ -9630,6 +9658,15 @@ async def _public_model_completion(
                     os.remove(path)
                 except OSError:
                     pass
+        if result.returncode == HERMES_UNAVAILABLE_RC and not result.stdout.strip():
+            # Both paths are down: say why in one line instead of posting a bare "CLI missing".
+            reason = "needed tools" if isinstance(exc, NeedsToolsError) else f"failed ({type(exc).__name__})"
+            result = HermesResult(
+                prompt_hash=result.prompt_hash,
+                returncode=result.returncode,
+                stdout="",
+                stderr=f"The direct model call {reason} and the Hermes CLI fallback is not installed on this host. Nothing was changed.",
+            )
         answer = result.stdout.strip()
         if not answer:
             # The Hermes run returned only structured tool-call/reasoning markup
@@ -11734,7 +11771,10 @@ async def run_hermes_command(
         activity_box[0] = activity
 
     try:
-        if (not bot.settings.hermes_subprocess_enabled and not owner_only) or owner_stream:
+        # `use_ask_model` pins the direct model API, including on owner paths: pure text commands
+        # (/playtest schedule, /admin event-idea) must not depend on the Hermes CLI, which the host lacks.
+        owner_direct = owner_only and use_ask_model and not owner_stream
+        if (not bot.settings.hermes_subprocess_enabled and not owner_only) or owner_stream or owner_direct:
             assert model is not None and reasoning_effort is not None  # set by the model branch
             is_owner = interaction.user.id == bot.settings.owner_id
             feed: _ThinkingFeed | None = None
@@ -11754,7 +11794,7 @@ async def run_hermes_command(
                 await feed.start()
             result = await _public_model_completion(
                 bot=bot,
-                system=SYSTEM_BOUNDARY if owner_stream else PUBLIC_ASK_BOUNDARY,
+                system=SYSTEM_BOUNDARY if (owner_stream or owner_direct) else PUBLIC_ASK_BOUNDARY,
                 prompt=prompt,
                 model=model,
                 reasoning_effort=reasoning_effort,
@@ -11762,9 +11802,9 @@ async def run_hermes_command(
                 activity_label=command_name,
                 actor_id=interaction.user.id,
                 feed=feed,
-                fallback_toolsets=None if owner_stream else "safe",
-                fallback_ignore_rules=False if owner_stream else True,
-                fallback_provider=bot.settings.operator_provider if owner_stream else None,
+                fallback_toolsets=None if (owner_stream or owner_direct) else "safe",
+                fallback_ignore_rules=False if (owner_stream or owner_direct) else True,
+                fallback_provider=bot.settings.operator_provider if (owner_stream or owner_direct) else None,
                 require_tools=owner_stream and admin_request_needs_tools(request),
             )
         else:
@@ -12006,6 +12046,189 @@ async def run_owner_hermes(
     use_operator_model: bool = False,
 ) -> None:
     await run_hermes_command(bot, interaction, request, command_name=command_name, public=public, owner_only=True, use_ask_model=use_ask_model, use_operator_model=use_operator_model)
+
+
+# --------------------------------------------------------------------- native owner ops (no Hermes CLI)
+def _tier_role_names() -> list[str]:
+    try:
+        from .activity import TIER_COLORS
+        from .tier_roles import tier_role_name
+
+        return [tier_role_name(tier) for tier in TIER_COLORS]
+    except Exception:
+        return []
+
+
+async def _resolve_audit_guild(bot: "ChaosXBot", interaction: discord.Interaction) -> Any:
+    guild = interaction.guild
+    if guild is None:
+        guild_id = bot.settings.allowed_guild_id or bot.settings.command_guild_id
+        guild = bot.get_guild(guild_id) if guild_id else None
+        if guild is None and guild_id:
+            guild = await bot.fetch_guild(guild_id)
+    return guild
+
+
+async def permissions_audit_text(bot: "ChaosXBot", guild: Any) -> str:
+    """Native Discord permissions audit over the guild cache, falling back to HTTP for channels/the bot member."""
+    channels = list(getattr(guild, "channels", []) or [])
+    channel_note = ""
+    if not channels:
+        try:
+            channels = list(await guild.fetch_channels())
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            channel_note = f"channel list unavailable: {type(exc).__name__}"
+    me = getattr(guild, "me", None)
+    if me is None and bot.user is not None:
+        try:
+            me = await guild.fetch_member(bot.user.id)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            me = None
+    managed_ids = [
+        bot.settings.access_reaction_member_role_id,
+        bot.settings.access_reaction_modder_role_id,
+        server_map.JAM_ROLE_ID,
+    ]
+    return owner_ops.audit_from_guild(
+        guild,
+        bot_member=me,
+        channels=channels,
+        managed_role_ids=[i for i in managed_ids if i],
+        managed_role_names=_tier_role_names() if bot.settings.tier_roles_enabled else [],
+        channel_note=channel_note,
+    )
+
+
+async def jobs_snapshot(bot: "ChaosXBot") -> owner_ops.JobsSnapshot:
+    snapshot = owner_ops.JobsSnapshot()
+    snapshot.tasks = [
+        (task.get_name(), task.done())
+        for task in asyncio.all_tasks()
+        if task.get_name().startswith("chaosx-") and not task.get_name().startswith("chaosx-progress-")
+    ]
+    snapshot.model_runs = [
+        f"`{run.label}` {run.stage} {run.elapsed_seconds}s" for run in active_hermes_runs()
+    ]
+    try:
+        snapshot.automations = [(str(name), bool(enabled)) for name, enabled, _d, _desc in await bot.store.list_automations()]
+    except Exception as exc:
+        print(f"[admin jobs] automations unavailable: {type(exc).__name__}", flush=True)
+    try:
+        specs = bot._routine_post_specs()
+        states = await bot.store.routine_post_states([spec.name for spec in specs])
+        snapshot.routines = [
+            (
+                spec.name,
+                str((states.get(spec.name) or {}).get("status") or ""),
+                str((states.get(spec.name) or {}).get("posted_at") or (states.get(spec.name) or {}).get("checked_at") or "")[:16],
+            )
+            for spec in specs
+        ]
+    except Exception as exc:
+        print(f"[admin jobs] routine states unavailable: {type(exc).__name__}", flush=True)
+    snapshot.units = [
+        await owner_ops.unit_state(owner_ops.REFRESH_UNIT),
+        await owner_ops.unit_state(owner_ops.REINDEX_UNIT),
+    ]
+    snapshot.units = [u for u in snapshot.units if u.exists or u.name == owner_ops.REFRESH_UNIT]
+    snapshot.timer_next = await owner_ops.timer_next()
+    snapshot.processes = await asyncio.to_thread(owner_ops.scan_processes)
+    return snapshot
+
+
+async def cancel_job(bot: "ChaosXBot", job: str) -> str:
+    kind, target = owner_ops.cancel_target(job)
+    if kind == "unsupported":
+        return target
+    if kind == "unit":
+        _ok, message = await owner_ops.stop_unit(target)
+        return message
+    running = [t for t in asyncio.all_tasks() if t.get_name() == target and not t.done()]
+    if not running:
+        return f"`{target}` ({owner_ops.CANCELLABLE_TASKS[target]}) is not running — nothing to cancel."
+    for task in running:
+        task.cancel()
+    return f"Cancelled `{target}` ({owner_ops.CANCELLABLE_TASKS[target]})."
+
+
+async def playtest_cancel_text(bot: "ChaosXBot", interaction: discord.Interaction, query: str) -> tuple[str, str]:
+    """Find and cancel the playtest draft and/or Discord scheduled event named by `query`. Returns (reply, audit)."""
+    query = (query or "").strip()
+    records = owner_ops.match_playtest_records(
+        query, await bot.store.open_playtests(guild_id=interaction.guild_id)
+    )
+    events: list[Any] = []
+    event_note = ""
+    guild = await _resolve_audit_guild(bot, interaction)
+    if guild is not None:
+        try:
+            events = list(await guild.fetch_scheduled_events())
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            event_note = f" (scheduled events unavailable: {type(exc).__name__})"
+            events = list(getattr(guild, "scheduled_events", []) or [])
+    matched_events = owner_ops.match_scheduled_events(query, events)
+    if not records and not matched_events:
+        open_rows = await bot.store.open_playtests(guild_id=interaction.guild_id, limit=5)
+        recent = [
+            owner_ops.CancelCandidate(kind="record", id=str(r["playtest_id"]), label=str(r["target"])[:120], when=str(r["start_time"] or ""))
+            for r in open_rows
+        ]
+        lines = [f"No open playtest draft or scheduled Discord event matches `{query[:80]}`{event_note}. Nothing was cancelled."]
+        if recent:
+            lines.append("Open drafts:")
+            lines.extend(owner_ops.describe_candidates(recent, limit=5))
+        return "\n".join(lines), f"no match for {query[:120]!r}"
+    if len(records) > 1 or len(matched_events) > 1:
+        lines = [f"`{query[:80]}` matches more than one item, so nothing was cancelled. Run it again with an id:"]
+        lines.extend(owner_ops.describe_candidates(records + matched_events))
+        return "\n".join(lines), f"ambiguous {query[:120]!r}: {len(records)} drafts, {len(matched_events)} events"
+    done: list[str] = []
+    failed: list[str] = []
+    for record in records:
+        if await bot.store.cancel_playtest(playtest_id=record.id):
+            done.append(f"playtest draft `{record.id}` ({record.label[:80]}) — reminders/result requests stopped")
+    for candidate in matched_events:
+        event = candidate.obj
+        try:
+            status = str(getattr(getattr(event, "status", None), "name", "")).lower()
+            if status == "active":
+                await event.end(reason=f"/playtest cancel by {interaction.user.id}")
+            else:
+                await event.cancel(reason=f"/playtest cancel by {interaction.user.id}")
+            done.append(f"Discord event `{candidate.id}` ({candidate.label[:80]}) — {'ended' if status == 'active' else 'cancelled'}")
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            failed.append(f"Discord event `{candidate.id}`: {type(exc).__name__}")
+    lines = ["**Playtest cancelled.**" if done else "**Nothing was cancelled.**"]
+    lines.extend(f"- {line}" for line in done)
+    lines.extend(f"- ⚠️ failed: {line}" for line in failed)
+    return "\n".join(lines), "; ".join(done + [f"failed {f}" for f in failed])[:900]
+
+
+async def run_owner_op(
+    bot: "ChaosXBot",
+    interaction: discord.Interaction,
+    *,
+    command_name: str,
+    work: Callable[[], Awaitable[tuple[str, str]]],
+) -> None:
+    """Owner gate + ephemeral defer + one audit row + chunked reply, for the native owner ops."""
+    if not await owner_gate(interaction, bot.settings):
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        text, summary = await work()
+    except Exception as exc:  # report, never a traceback
+        print(f"[{command_name}] failed: {type(exc).__name__}: {exc}", flush=True)
+        text, summary = f"`/{command_name}` could not finish ({type(exc).__name__}). Nothing else was changed.", f"error {type(exc).__name__}"
+    await bot.store.audit(
+        actor_id=interaction.user.id,
+        guild_id=interaction.guild_id,
+        channel_id=interaction.channel_id,
+        command=command_name,
+        summary=summary,
+    )
+    for part in _chunk(text):
+        await interaction.followup.send(part, ephemeral=True, allowed_mentions=safe_allowed_mentions())
 
 
 def event_idea_forum_tags(channel: discord.ForumChannel, *, event_type: str = "", cluster: str = "", world_end: str = "") -> list[discord.ForumTag]:
@@ -13332,6 +13555,8 @@ def register_commands(bot: ChaosXBot) -> None:
             command_name="playtest schedule",
             public=False,
             owner_only=True,
+            # Pure text drafting: the direct model API, never the Hermes CLI (absent on this host).
+            use_ask_model=True,
             use_operator_model=True,
             postprocess=_capture_timing,
         )
@@ -13415,9 +13640,16 @@ def register_commands(bot: ChaosXBot) -> None:
             )
         await send_scripted_response(bot, interaction, command_name="playtest summary", summary=str(limit), render=lambda: "\n".join(lines))
 
-    @playtest.command(name="cancel", description="Prepare/cancel playtest reminders/event if approved.")
+    @playtest.command(name="cancel", description="Cancel a playtest draft and/or its Discord scheduled event (owner).")
+    @app_commands.describe(event="Playtest draft id, Discord event id, or part of the name")
     async def playtest_cancel(interaction: discord.Interaction, event: str) -> None:
-        await run_owner_hermes(bot, interaction, f"/playtest cancel event={event!r}. Preserve audit record; cancel only if explicit approval and permissions exist.", command_name="playtest cancel")
+        # Native (no Hermes CLI): the owner running it is the approval; ambiguous matches cancel nothing.
+        await run_owner_op(
+            bot,
+            interaction,
+            command_name="playtest cancel",
+            work=lambda: playtest_cancel_text(bot, interaction, event),
+        )
 
     @admin.command(name="help", description="Show protected operator command help.")
     async def admin_help(interaction: discord.Interaction) -> None:
@@ -13614,6 +13846,14 @@ def register_commands(bot: ChaosXBot) -> None:
                 )
                 return
 
+            # The direct model API has no tools, so the bot reads the vault + catalog itself and inlines them.
+            catalog_lines = await asyncio.to_thread(_catalog_event_lines, bot.knowledge.db_path)
+            reference = await asyncio.to_thread(
+                event_idea_reference_context,
+                settings.obsidian_vault_path,
+                settings.community_event_specs_folder,
+                catalog_lines=catalog_lines,
+            )
             result = await run_hermes_command(
                 bot,
                 interaction,
@@ -13621,10 +13861,12 @@ def register_commands(bot: ChaosXBot) -> None:
                     event_id=event_id,
                     vault_path=settings.obsidian_vault_path,
                     event_specs_folder=settings.community_event_specs_folder,
+                    reference_context=reference,
                 ),
                 command_name="admin event-idea",
                 public=False,
                 owner_only=True,
+                use_ask_model=True,
                 use_operator_model=True,
                 send_output=False,
             )
@@ -13988,13 +14230,35 @@ def register_commands(bot: ChaosXBot) -> None:
                 allowed_mentions=safe_allowed_mentions(),
             )
 
-    @admin.command(name="sync", description="Run/plan index sync.")
+    @admin.command(name="sync", description="Pull mod/vault/tooling repos now; rebuild the index only if changed.")
+    @app_commands.describe(mode="incremental (default) runs it; plan only describes it")
     async def admin_sync(interaction: discord.Interaction, mode: str = "incremental") -> None:
-        await run_owner_hermes(bot, interaction, f"/admin sync mode={mode!r}. Idempotent; report results.", command_name="admin sync")
+        async def work() -> tuple[str, str]:
+            plan = owner_ops.is_plan_mode(mode)
+            report = await owner_ops.knowledge_refresh(
+                force=False, plan=plan, log_path=settings.knowledge_refresh_log
+            )
+            return owner_ops.format_refresh_report(report), f"mode={mode!r} -> {report.action}"
 
-    @admin.command(name="reindex", description="Run/plan reindex.")
+        await run_owner_op(bot, interaction, command_name="admin sync", work=work)
+
+    @admin.command(name="reindex", description="Force a full knowledge index rebuild (~25 min) in the background.")
+    @app_commands.describe(scope="all (default) runs it; plan only describes it")
     async def admin_reindex(interaction: discord.Interaction, scope: str = "all") -> None:
-        await run_owner_hermes(bot, interaction, f"/admin reindex scope={scope!r}. Keep last-known-good index on failure.", command_name="admin reindex")
+        async def work() -> tuple[str, str]:
+            plan = owner_ops.is_plan_mode(scope)
+            if not plan and scope.strip().lower() not in {"", "all", "full"}:
+                return (
+                    f"Scope `{scope[:60]}` is not supported: the rebuild always covers the whole index. "
+                    "Use `scope:all` to run it or `scope:plan` to see what it would do.",
+                    f"scope={scope!r} -> unsupported",
+                )
+            report = await owner_ops.knowledge_refresh(
+                force=True, plan=plan, log_path=settings.knowledge_refresh_log
+            )
+            return owner_ops.format_refresh_report(report), f"scope={scope!r} -> {report.action}"
+
+        await run_owner_op(bot, interaction, command_name="admin reindex", work=work)
 
     @admin.command(name="validate-workbook", description="Validate the authoritative Chaos Redux XLSX catalog.")
     async def admin_validate_workbook(interaction: discord.Interaction) -> None:
@@ -14728,13 +14992,35 @@ def register_commands(bot: ChaosXBot) -> None:
             name="chaosx-history-backfill",
         )
 
-    @admin.command(name="permissions-audit", description="Audit Discord/GitHub permissions.")
+    @admin.command(name="permissions-audit", description="Audit risky Discord role/channel permissions and the bot's role.")
     async def admin_permissions_audit(interaction: discord.Interaction) -> None:
-        await run_owner_hermes(bot, interaction, "/admin permissions audit. Identify excessive permissions and drift.", command_name="admin permissions-audit")
+        async def work() -> tuple[str, str]:
+            guild = await _resolve_audit_guild(bot, interaction)
+            if guild is None:
+                return "No guild to audit.", "no guild"
+            text = await permissions_audit_text(bot, guild)
+            return text, f"{text.count(chr(10)) + 1} report lines"
 
-    @admin.command(name="jobs", description="List/retry jobs.")
+        await run_owner_op(bot, interaction, command_name="admin permissions-audit", work=work)
+
+    @admin.command(name="jobs", description="List background jobs/timers; cancel the ones that are safe to stop.")
+    @app_commands.describe(action="list (default) or cancel", job="Job to cancel, e.g. refresh, reindex, chaosx-history-backfill")
     async def admin_jobs(interaction: discord.Interaction, action: str = "list", job: str = "") -> None:
-        await run_owner_hermes(bot, interaction, f"/admin jobs action={action!r} job={job!r}.", command_name="admin jobs")
+        async def work() -> tuple[str, str]:
+            verb = (action or "list").strip().lower()
+            if verb == "cancel":
+                message = await cancel_job(bot, job)
+                return message, f"cancel {job!r}: {message[:200]}"
+            if verb not in {"list", ""}:
+                return (
+                    f"`action:{verb[:30]}` is not supported. Use `action:list`, or `action:cancel job:<name>` "
+                    "(retry: run `/admin sync` or `/admin routine action:run`).",
+                    f"unsupported action {verb!r}",
+                )
+            snapshot = await jobs_snapshot(bot)
+            return owner_ops.format_jobs(snapshot), f"list: {sum(not d for _n, d in snapshot.tasks)} tasks"
+
+        await run_owner_op(bot, interaction, command_name="admin jobs", work=work)
 
     for group in (playtest, admin):
         bot.tree.add_command(group)

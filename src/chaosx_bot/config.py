@@ -210,6 +210,10 @@ class Settings(BaseSettings):
     scripted_gui_preview_height: int = Field(default=1080, ge=200, le=2160)
     hermes_bin: Path = Field(default=Path("/home/klim/.local/bin/hermes"))
     hermes_profile: str = Field(default="chaos_redux")
+    knowledge_refresh_log: Path = Field(
+        default=Path.home() / "chaosx" / "knowledge-refresh.log",
+        description="Log appended by chaosx-knowledge-refresh.sh; /admin sync and /admin reindex show its tail",
+    )
     hermes_timeout_seconds: int = Field(default=900, ge=30, le=1800)
     admin_ask_timeout_seconds: int = Field(default=0, ge=0, le=86400, description="Max seconds for /admin ask Hermes runs; 0 disables the subprocess timeout")
     admin_ask_memory_turns: int = Field(default=5, ge=0, le=20, description="Previous /admin ask turns to inject for owner follow-up context; 0 disables follow-up memory")

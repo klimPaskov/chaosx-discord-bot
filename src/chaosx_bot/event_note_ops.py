@@ -229,7 +229,94 @@ def replace_event_note(
     return EventNoteWriteResult(event_id=event_id, title=existing_title, path=resolved)
 
 
+def _clip(text: str, limit: int) -> str:
+    value = (text or "").strip()
+    if len(value) <= limit:
+        return value
+    cut = value[:limit]
+    newline = cut.rfind("\n")
+    if newline > limit // 2:
+        cut = cut[:newline]
+    return cut.rstrip() + "\n[... trimmed]"
+
+
+def event_idea_reference_context(
+    vault_path: Path,
+    event_specs_folder: str,
+    *,
+    catalog_lines: list[str] | tuple[str, ...] = (),
+    max_chars: int = 40_000,
+) -> str:
+    """The vault/catalog material a no-tools model needs to draft a non-duplicate event idea.
+
+    The Hermes agent used to read these files itself; the direct model API cannot, so the bot reads them
+    and inlines them: every existing event note title, the vault's top-level Events notes, the two newest
+    notes as a style reference, and the mod's event catalog (id + name).
+    """
+    root = vault_path.expanduser().resolve()
+    folder = (root / event_specs_folder).resolve()
+    sections: list[str] = []
+    notes = sorted(_numeric_event_files(folder)) if folder.is_dir() else []
+    if notes:
+        titles = "\n".join(f"- {path.stem}" for _id, path in notes)
+        sections.append(f"### Existing event notes in the vault ({len(notes)})\n{_clip(titles, 9000)}")
+    events_dir = root / "Events"
+    if events_dir.is_dir():
+        for path in sorted(events_dir.glob("*.md")):
+            try:
+                body = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if body.strip():
+                sections.append(f"### Vault note: Events/{path.name}\n{_clip(body, 7000)}")
+    for _id, path in notes[-2:]:
+        try:
+            body = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        sections.append(f"### Style reference: {path.stem}\n{_clip(strip_your_task(body), 2500)}")
+    if catalog_lines:
+        sections.append(
+            f"### Mod event catalog ({len(catalog_lines)} events: id, name, type)\n"
+            + _clip("\n".join(catalog_lines), 12000)
+        )
+    return _clip("\n\n".join(sections), max_chars)
+
+
+_IDEA_CONTEXT_WORK_RE = re.compile(r"Context work required before drafting:\n.*?\n\n", re.DOTALL)
+
+
 def build_admin_event_idea_prompt(
+    *,
+    event_id: int,
+    vault_path: Path,
+    event_specs_folder: str,
+    reference_context: str | None = None,
+) -> str:
+    prompt = _build_admin_event_idea_prompt(
+        event_id=event_id, vault_path=vault_path, event_specs_folder=event_specs_folder
+    )
+    if reference_context is None:
+        return prompt
+    # Direct model API (no tools): the bot already read the sources, so ask for judgement over them instead of
+    # a repo/vault crawl the model cannot do.
+    direct_block = (
+        "Context (this run has no tools; the reference material at the end of this prompt was read for you from "
+        "the Chaos Redux vault and the mod's event catalog):\n"
+        "- Check the idea against every existing event note title and catalog event below; do not duplicate a "
+        "premise that already exists.\n"
+        "- Prefer underused systems, compatible existing mechanics/events, evolution opportunities, clusters and "
+        "non-obvious cross-system connections. Treat draft/community material as ideas rather than implemented canon.\n"
+        "- If the reference material is too thin for a judgement you needed, disclose that honestly in a short "
+        "`## Source limitations` section.\n"
+        f"- The owner explicitly authorizes allocating numeric event ID {event_id} even if older general notes say "
+        "not to invent IDs.\n\n"
+    )
+    prompt = _IDEA_CONTEXT_WORK_RE.sub(lambda _m: direct_block, prompt, count=1)
+    return f"{prompt.rstrip()}\n\n## Reference material\n{reference_context.strip() or '(none could be read)'}\n"
+
+
+def _build_admin_event_idea_prompt(
     *,
     event_id: int,
     vault_path: Path,
