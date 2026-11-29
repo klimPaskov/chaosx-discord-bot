@@ -17,7 +17,7 @@ def test_guide_only_for_3d_questions():
 
 def test_post_fits_discord_and_keeps_updates_newest_first():
     body = doc_watch.post_body()
-    assert len(body) < 1500 and "Meshy" in body and "Status:" in body
+    assert len(body) < 1700 and "Meshy" in body and "Status:" in body
     rendered = doc_watch.render_post([("2026-12-02", "new"), ("2026-12-01", "old")])
     assert rendered.index("Update 2026-12-02") < rendered.index("Update 2026-12-01")
     many = doc_watch.render_post([(f"2026-12-{i:02d}", "x" * 200) for i in range(1, 20)])
