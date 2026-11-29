@@ -276,6 +276,19 @@ def _playtest_rows(db_path: str) -> tuple[list[tuple], list[tuple]]:
     return scheduled, nominations
 
 
+async def _catalog_section(bot: Any) -> list[str]:
+    """Catalog totals, so "how many events are there" gets the number /status shows (smoke test, 2026-11-29)."""
+    knowledge = getattr(bot, "knowledge", None)
+    if knowledge is None:
+        return []
+    try:
+        text = await asyncio.to_thread(knowledge.status)
+    except Exception:  # noqa: BLE001 - a missing section is reported as unreadable, never guessed
+        return []
+    lines = [line for line in text.splitlines() if line.startswith("- ")]
+    return [f"  {line}" for line in lines[:10]]
+
+
 async def _playtest_section(db_path: str) -> list[str]:
     try:
         scheduled, nominations = await asyncio.to_thread(_playtest_rows, db_path)
@@ -351,6 +364,7 @@ async def collect(bot: Any, *, requester_id: int = 0, force: bool = False) -> st
     sections: list[tuple[str, list[str]]] = []
     sections.append(("Server activity", await _discord_section(bot)))
     sections.append(("Project (GitHub)", await _github_section(str(getattr(bot.settings, "github_repo", "") or ""))))
+    sections.append(("Mod catalog", await _catalog_section(bot)))
     sections.append(("Playtests", await _playtest_section(bot.settings.db_path)))
     sections.append(("Moderation", await _moderation_section(bot, requester_id)))
 
