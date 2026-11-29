@@ -445,3 +445,16 @@ async def test_playtest_cancel_ambiguous_or_missing_changes_nothing(tmp_path: Pa
     _store, text, audit = await _cancel(tmp_path / "2", "smoke-test-nonexistent", [], [("pt-9", "Zombie weekend")])
     assert "No open playtest draft or scheduled Discord event matches" in text
     assert "pt-9" in text and audit.startswith("no match")
+
+
+def test_raw_channels_read_everyone_overwrite_of_unknown_channel_types():
+    payload = [
+        {"id": "10", "name": "new-type", "type": 20, "permission_overwrites": [
+            {"id": "99", "type": 0, "allow": str(discord.Permissions(mention_everyone=True).value), "deny": "0"},
+            {"id": "5", "type": 1, "allow": str(discord.Permissions(administrator=True).value), "deny": "0"},
+        ]},
+        {"id": "11", "name": "plain", "type": 0, "permission_overwrites": []},
+    ]
+    channels = owner_ops.raw_channels(payload, 99)
+    assert owner_ops.risky_overwrite_flags(channels[0].overwrites_for(None)) == ["Mention Everyone"]
+    assert owner_ops.risky_overwrite_flags(channels[1].overwrites_for(None)) == []

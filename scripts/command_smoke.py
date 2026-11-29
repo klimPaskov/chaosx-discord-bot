@@ -295,6 +295,11 @@ FAIL_MARKERS = (
     "That did not go through",
     "Traceback (most recent call last)",
     "I could not read my memory",
+    "could not finish (",  # native owner ops report an exception this way
+    "that did not actually happen",  # the action-claim guard replaced the answer
+    "Hermes CLI is not installed",
+    "Hermes CLI fallback is not installed",
+    "The generated idea was not saved",
 )
 
 

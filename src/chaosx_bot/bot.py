@@ -9574,6 +9574,7 @@ async def _public_model_completion(
     require_tools: bool = False,
     images: list[str] | None = None,
     attachment_text: str = "",
+    max_tokens: int | None = None,
 ) -> HermesResult:
     """Run a no-tools model completion via the direct streaming API.
 
@@ -9605,6 +9606,7 @@ async def _public_model_completion(
             provider=provider,
             reasoning_effort=reasoning_effort,
             images=images or [],
+            **({"max_tokens": max_tokens} if max_tokens else {}),
             on_usage=lambda usage: _get_cost_tracker(bot.settings).record(
                 model=model, usage=usage, pricing=bot.settings.model_pricing
             ),
@@ -11546,6 +11548,9 @@ def needs_web_evidence(request: str, *, reference_context: str = "") -> bool:
     return len(reference_context or "") < WEB_EVIDENCE_MIN_LOCAL_CHARS
 
 
+OWNER_DIRECT_MAX_TOKENS = 16_000
+
+
 async def run_hermes_command(
     bot: ChaosXBot,
     interaction: discord.Interaction,
@@ -11785,10 +11790,10 @@ async def run_hermes_command(
     def progress_callback(activity: HermesRunActivity) -> None:
         activity_box[0] = activity
 
+    # `use_ask_model` pins the direct model API, including on owner paths: pure text commands
+    # (/playtest schedule, /admin event-idea) must not depend on the Hermes CLI, which the host lacks.
+    owner_direct = owner_only and use_ask_model and not owner_stream
     try:
-        # `use_ask_model` pins the direct model API, including on owner paths: pure text commands
-        # (/playtest schedule, /admin event-idea) must not depend on the Hermes CLI, which the host lacks.
-        owner_direct = owner_only and use_ask_model and not owner_stream
         if (not bot.settings.hermes_subprocess_enabled and not owner_only) or owner_stream or owner_direct:
             assert model is not None and reasoning_effort is not None  # set by the model branch
             is_owner = interaction.user.id == bot.settings.owner_id
@@ -11821,6 +11826,9 @@ async def run_hermes_command(
                 fallback_ignore_rules=False if (owner_stream or owner_direct) else True,
                 fallback_provider=bot.settings.operator_provider if (owner_stream or owner_direct) else None,
                 require_tools=owner_stream and admin_request_needs_tools(request),
+                # Owner drafting commands (a full rough event note, a six-part playtest plan) reason at high
+                # effort and the reasoning shares the token budget: the 4k default cut notes off mid-section.
+                max_tokens=OWNER_DIRECT_MAX_TOKENS if owner_direct else None,
             )
         else:
             result = await run_hermes(
@@ -11921,7 +11929,9 @@ async def run_hermes_command(
         if rate:
             output += f"\n\n---\nAsks left: `{rate.remaining}` · Reset in: `{_format_duration(rate.reset_after_seconds)}`"
     else:
-        if not result.timed_out and claims_completed_action(output):
+        # A no-tools drafting command (owner_direct) cannot have acted, and its drafts legitimately describe
+        # actions ("stored a local draft"); the tool-based read-back would replace the draft with a refusal.
+        if not result.timed_out and not owner_direct and claims_completed_action(output):
             output = await verify_owner_action_claim(bot, request=request, claim=output)
         output = strip_tool_call_markup(redact_internal_infrastructure(output))
         if not output:
@@ -12086,12 +12096,13 @@ async def _resolve_audit_guild(bot: "ChaosXBot", interaction: discord.Interactio
 
 async def permissions_audit_text(bot: "ChaosXBot", guild: Any) -> str:
     """Native Discord permissions audit over the guild cache, falling back to HTTP for channels/the bot member."""
-    channels = list(getattr(guild, "channels", []) or [])
     channel_note = ""
-    if not channels:
-        try:
-            channels = list(await guild.fetch_channels())
-        except (discord.Forbidden, discord.HTTPException) as exc:
+    try:
+        # Raw REST: every channel type, including ones this discord.py version cannot parse.
+        channels: list[Any] = owner_ops.raw_channels(await bot.http.get_all_guild_channels(guild.id), guild.id)
+    except Exception as exc:  # fall back to the gateway cache
+        channels = list(getattr(guild, "channels", []) or [])
+        if not channels:
             channel_note = f"channel list unavailable: {type(exc).__name__}"
     me = getattr(guild, "me", None)
     if me is None and bot.user is not None:

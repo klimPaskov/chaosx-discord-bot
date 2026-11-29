@@ -341,6 +341,34 @@ def build_permissions_report(
     return "\n".join(lines)
 
 
+class RawChannel:
+    """A channel read from the raw REST payload.
+
+    discord.py rejects whole channel lists when one channel has a type it does not know yet
+    (`InvalidData: Unknown channel type 20`), so the audit reads the raw JSON and only needs the
+    @everyone overwrite.
+    """
+
+    def __init__(self, data: dict, guild_id: int) -> None:
+        import discord
+
+        self.id = int(data.get("id") or 0)
+        self.name = str(data.get("name") or "?")
+        self._overwrite = discord.PermissionOverwrite()
+        for ow in data.get("permission_overwrites") or []:
+            if int(ow.get("id") or 0) == guild_id and int(ow.get("type") or 0) == 0:
+                self._overwrite = discord.PermissionOverwrite.from_pair(
+                    discord.Permissions(int(ow.get("allow") or 0)), discord.Permissions(int(ow.get("deny") or 0))
+                )
+
+    def overwrites_for(self, _target: Any) -> Any:
+        return self._overwrite
+
+
+def raw_channels(payload: Iterable[dict], guild_id: int) -> list[RawChannel]:
+    return [RawChannel(item, guild_id) for item in payload or [] if isinstance(item, dict)]
+
+
 def audit_from_guild(
     guild: Any,
     *,
