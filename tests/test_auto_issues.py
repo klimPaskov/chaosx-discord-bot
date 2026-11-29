@@ -34,16 +34,19 @@ def test_parse_triage_tolerates_prose_around_json():
     assert auto_issues.parse_triage("no json") is None
 
 
-def test_limiter_daily_cap_and_member_cooldown():
+def test_members_are_not_rate_limited():
     lim = auto_issues.AutoIssueLimiter()
-    assert lim.allow(1, now=0)[0]
-    lim.note(1, now=0)
-    assert lim.allow(1, now=10) == (False, "member cooldown")
-    lim.note(2, now=20)
-    lim.note(3, now=30)
-    assert lim.allow(4, now=40) == (False, "daily cap reached")
-    assert lim.allow(4, now=90000)[0]
+    for i in range(10):
+        assert lim.allow(1, now=i)[0]
+        lim.note(1, now=i)
 
+
+def test_safety_ceiling_only_stops_runaway_loops():
+    lim = auto_issues.AutoIssueLimiter()
+    for i in range(auto_issues.SAFETY_CEILING):
+        lim.note(i, now=i)
+    assert lim.allow(999, now=100) == (False, "safety ceiling reached")
+    assert lim.allow(999, now=100000)[0]
 
 def test_issue_body_carries_source_and_error():
     body = auto_issues.issue_body(GOOD, reporter="Darthbias", channel_name="help-center", jump_url="https://discord.com/x")

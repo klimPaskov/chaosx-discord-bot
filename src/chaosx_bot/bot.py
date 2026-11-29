@@ -12624,14 +12624,7 @@ def register_commands(bot: ChaosXBot) -> None:
     ) -> None:
         if not await public_gate(interaction, settings):
             return
-        rate = bot.rate_limiter.check(bucket="issue", user_id=interaction.user.id, limit=5, window_seconds=3600)
-        if not rate.allowed:
-            await interaction.response.send_message(
-                f"Issue-report rate limit hit. Try again in about {_format_duration(rate.retry_after_seconds)}.",
-                ephemeral=True,
-                allowed_mentions=safe_allowed_mentions(),
-            )
-            return
+        # No per-member limit (Hoops, 2026-11-29); the duplicate check catches repeats.
         # Both options are optional prefills: the popup opens straight away and asks for everything itself.
         await interaction.response.send_modal(
             IssueFormModal(

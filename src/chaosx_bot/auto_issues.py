@@ -10,7 +10,8 @@ Guard rails, because a wrong issue costs Hoops more than a missed one:
 * never for questions, user error, setup mistakes, or anything the known-answers playbook already explains or calls
   fixed;
 * duplicate check against the target repo's issues — a likely match is skipped, not re-filed;
-* at most DAILY_CAP issues per day and one per member every MEMBER_COOLDOWN_SECONDS.
+* no per-member limit (Hoops: a member reporting several real problems is fine); duplicates are caught by the
+  duplicate check instead. A high global SAFETY_CEILING only guards against a runaway loop.
 """
 
 from __future__ import annotations
@@ -23,8 +24,7 @@ from typing import Any
 
 from . import projects
 
-DAILY_CAP = 3
-MEMBER_COOLDOWN_SECONDS = 6 * 3600
+SAFETY_CEILING = 25  # per day, all members together; a bug guard, not a user limit
 MIN_CONFIDENCE = 0.8
 DUPLICATE_SKIP_SCORE = 0.6
 
@@ -126,10 +126,8 @@ class AutoIssueLimiter:
     def allow(self, member_id: int, now: float | None = None) -> tuple[bool, str]:
         now = time.time() if now is None else now
         self.filed_times = [t for t in self.filed_times if now - t < 86400]
-        if len(self.filed_times) >= DAILY_CAP:
-            return False, "daily cap reached"
-        if now - self.member_last.get(int(member_id), float("-inf")) < MEMBER_COOLDOWN_SECONDS:
-            return False, "member cooldown"
+        if len(self.filed_times) >= SAFETY_CEILING:
+            return False, "safety ceiling reached"
         return True, "ok"
 
     def note(self, member_id: int, now: float | None = None) -> None:
