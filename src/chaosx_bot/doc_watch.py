@@ -19,7 +19,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from .topic_guides import THREE_D_LINKS
+import asyncio
+
+from .topic_guides import THREE_D_LINKS, TRIPO_SIGNUP_URL
 
 FORUM_CHANNEL_ID = 1564173204858085480  # 🧙‍♂️┃skills-tools-workflows
 POST_TITLE = "3D units for HOI4: Tripo + Blender workflow (Agentic HOI4 Modding)"
@@ -79,7 +81,8 @@ def post_body() -> str:
         "- **macOS (Apple Silicon) / Linux:** the three commands on the setup page.\n"
         "- Blender, uv and the HOI4 mesh add-on install for your user only: pinned, checksum-verified, no admin.\n"
         "- Stuck? Run `doctor.py` first. Each FAIL line says the fix.\n\n"
-        "**Reaching Tripo** (recommended). Your agent finds the route you have, or explains how to set one up:\n"
+        f"**Reaching Tripo** (recommended). New to Tripo? [Sign up with this link](<{TRIPO_SIGNUP_URL}>) to get "
+        "the invite benefits. Your agent finds the route you have, or explains how to set one up:\n"
         "1. It drives Tripo in your Chrome (Claude in Chrome).\n"
         "2. You click through Tripo and it gives you each step.\n"
         "3. Tripo API with your own key: coming. Supported, but not recommended (cost).\n"
@@ -280,7 +283,7 @@ async def check(store: Any, root: Path | None, model: ModelFn, *, include_releas
     if root is not None:
         current.update(file_items(root))
     if include_releases:
-        current.update(release_items())
+        current.update(await asyncio.to_thread(release_items))  # urllib must not block the event loop
     changed, first_run = await changes(store, current)
     result: dict[str, Any] = {"changed": [c.item for c in changed], "first_run": first_run, "update": None}
     if not changed:

@@ -10,6 +10,12 @@ from __future__ import annotations
 
 import re
 
+# Hoops McCann's Tripo invite link (2026-11-29): the link to recommend whenever someone needs a Tripo account.
+TRIPO_SIGNUP_URL = (
+    "https://studio.tripo3d.ai/?utm_source=creator_invite&utm_medium=linkcopy&utm_campaign=referral_landing_page"
+    "&invite_code=WZ7AIS&uid=2251799817726814"
+)
+
 THREE_D_LINKS: tuple[tuple[str, str], ...] = (
     ("Quick start", "https://github.com/klimPaskov/Agentic-HOI4-Modding/blob/main/docs/3d-quick-start.md"),
     ("Setup (Windows, macOS, Linux)", "https://github.com/klimPaskov/Agentic-HOI4-Modding/blob/main/docs/3d-setup.md"),
@@ -47,6 +53,8 @@ def three_d_guide() -> str:
         "(Claude in Chrome); (2) the user clicks through Tripo by hand and the agent gives each step; (3) the Tripo API "
         "with the user's own key: coming, will be supported but is not recommended because of its cost. The agent "
         "checks which route is ready (tripo/access_route.py) and explains how to set one up.\n"
+        f"- Tripo account: whenever someone needs to sign up to Tripo for the 3D workflow, recommend this invite link "
+        f"(signing up through it gives invite benefits): {TRIPO_SIGNUP_URL}\n"
         "- Meshy: still supported, not recommended for the best results.\n"
         "- Tripo Agentic Canvas: every preset has a Canvas workflow, node by node in the Canvas page. It costs about "
         "15 credits more per model, and Tripo is still rolling Canvas out by plan. Shared one-click Canvas links are "
