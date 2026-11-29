@@ -458,3 +458,11 @@ def test_raw_channels_read_everyone_overwrite_of_unknown_channel_types():
     channels = owner_ops.raw_channels(payload, 99)
     assert owner_ops.risky_overwrite_flags(channels[0].overwrites_for(None)) == ["Mention Everyone"]
     assert owner_ops.risky_overwrite_flags(channels[1].overwrites_for(None)) == []
+
+
+def test_event_note_ids_count_notes_without_a_dash():
+    from chaosx_bot import event_note_ops
+
+    assert event_note_ops._NEW_ID_RE.match("167 The Second Coming.md")["id"] == "167"
+    assert event_note_ops._NEW_ID_RE.match("166 - The Custerdome.md")["id"] == "166"
+    assert event_note_ops._NEW_ID_RE.match("Temp.md") is None

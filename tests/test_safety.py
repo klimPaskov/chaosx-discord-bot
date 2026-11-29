@@ -224,15 +224,16 @@ async def test_restart_uses_collected_transient_systemd_timer(
 
     await schedule_chaosx_restart(123456)
 
+    # System unit on the VPS (the bot is not a --user service there), via passwordless sudo.
     assert calls[0][0] == (
+        "/usr/bin/sudo",
+        "-n",
         "/usr/bin/systemd-run",
-        "--user",
         "--collect",
         "--unit=chaosx-discord-bot-restart-123456",
         "--on-active=2s",
         "--timer-property=AccuracySec=1s",
         "/usr/bin/systemctl",
-        "--user",
         "restart",
         "chaosx-discord-bot.service",
     )

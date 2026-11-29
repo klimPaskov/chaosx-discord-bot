@@ -14,7 +14,9 @@ YOUR_TASK_BLOCK = """## Your Task
 Create the full specs and expand the idea thoroughly using the full planning skill, all the other skills, and provided subagents. Before writing the specs, fully and thoroughly read and process all required project source files and must-read skill files. If you are unable to fully read every file, then say so directly and be honest in your final output. If you simplified or truncated things for a quicker output then also be honest about it.
 Plan ahead before writing the final package. This event is large enough that the specification process should take multiple steps."""
 
-_NEW_ID_RE = re.compile(r"^(?P<id>\d{3,})\s+-\s+.+\.md$", re.IGNORECASE)
+# The dash is optional: "167 The Second Coming.md" exists in the vault and must count, or a new note would
+# reuse id 167 (found 2026-11-29).
+_NEW_ID_RE = re.compile(r"^(?P<id>\d{3,})\s*(?:[-–—]\s*)?(?!\d).+\.md$", re.IGNORECASE)
 _H1_RE = re.compile(r"(?m)^#\s+(.+?)\s*$")
 _YOUR_TASK_RE = re.compile(r"(?im)^##\s+Your Task\s*$")
 _EVENT_ID_LINE_RE = re.compile(r"(?im)^-\s*Event ID:\s*.*$")
@@ -204,7 +206,7 @@ def replace_event_note(
     existing_match = _NEW_ID_RE.match(resolved.name)
     if not existing_match or int(existing_match.group("id")) != event_id:
         raise EventNoteError("event note filename does not match the requested event id")
-    existing_title = re.sub(r"^\d{3,}\s+-\s+", "", resolved.stem).strip()
+    existing_title = re.sub(r"^\d{3,}\s*(?:[-–—]\s*)?", "", resolved.stem).strip()
     content = normalize_improved_event_note(
         draft,
         event_id=event_id,

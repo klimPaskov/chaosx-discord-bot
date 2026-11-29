@@ -2221,14 +2221,15 @@ Removed from your command surface: config dumps, rollback drafts, separate Herme
 
 async def schedule_chaosx_restart(request_id: int) -> None:
     process = await asyncio.create_subprocess_exec(
+        # The bot runs as a system unit on the VPS (not a --user unit); ubuntu has passwordless sudo there.
+        "/usr/bin/sudo",
+        "-n",
         "/usr/bin/systemd-run",
-        "--user",
         "--collect",
         f"--unit=chaosx-discord-bot-restart-{request_id}",
         "--on-active=2s",
         "--timer-property=AccuracySec=1s",
         "/usr/bin/systemctl",
-        "--user",
         "restart",
         "chaosx-discord-bot.service",
         stdout=asyncio.subprocess.PIPE,
