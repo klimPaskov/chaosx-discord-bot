@@ -380,6 +380,7 @@ from . import server_ops
 from . import welcome
 from . import help_center
 from . import projects
+from . import community_vote
 from . import auto_issues
 from . import feedback_loop
 from .answer_panel import build_answer_panel, suggest_actions
@@ -2927,6 +2928,88 @@ class ChaosXBot(discord.Client):
         if isinstance(channel, discord.VoiceChannel) and any(not member.bot for member in channel.members):
             await self.start_voice_chat()
 
+    async def _attach_community_vote(self, message: discord.Message) -> None:
+        """One vote panel per jam idea / jam submission (community_vote.py)."""
+        kind = community_vote.vote_target(message)
+        if not kind:
+            return
+        try:
+            await community_vote.ensure_schema(self.store)
+            if await community_vote.has_panel(self.store, message.id):
+                return
+            if kind == "submission":
+                await asyncio.sleep(2)  # let the forum post finish creating before replying inside it
+            text = community_vote.panel_text(kind, community_vote.tally([]))
+            view = community_vote.panel_view(message.author.id)
+            if kind == "idea":
+                panel = await message.reply(text, view=view, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            else:
+                panel = await message.channel.send(text, view=view, allowed_mentions=discord.AllowedMentions.none())
+            await community_vote.record_item(
+                self.store, panel_message_id=panel.id, channel_id=message.channel.id,
+                target_message_id=message.id, author_id=message.author.id, kind=kind,
+            )
+            print(f"[vote] panel {panel.id} on {kind} {message.id} by {message.author.id}", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[vote] attach failed: {type(exc).__name__}: {exc}", flush=True)
+
+    async def handle_community_vote(self, interaction: discord.Interaction, action: str, author_id: int) -> None:
+        message = interaction.message
+        if message is None:
+            return
+        user = interaction.user
+        await community_vote.ensure_schema(self.store)
+        record = await community_vote.item(self.store, message.id)
+        kind = (record or {}).get("kind", "idea")
+        status = (record or {}).get("status", "open")
+        if action in ("accept", "decline"):
+            perms = getattr(user, "guild_permissions", None)
+            if not (_is_owner_id(self, user.id) or (perms is not None and perms.manage_guild)):
+                await interaction.response.send_message(
+                    "Only Hoops McCann makes the final decision. Your 👍 or 👎 still counts.", ephemeral=True
+                )
+                return
+            new_status = "accepted" if action == "accept" else "declined"
+            if record is None:
+                await community_vote.record_item(
+                    self.store, panel_message_id=message.id, channel_id=message.channel.id,
+                    target_message_id=message.id, author_id=author_id, kind=kind,
+                )
+            await community_vote.decide(self.store, panel_message_id=message.id, status=new_status, decided_by=user.id)
+            totals = await community_vote.totals(self.store, message.id)
+            await interaction.response.edit_message(
+                content=community_vote.panel_text(kind, totals, new_status),
+                view=community_vote.panel_view(author_id, closed=True),
+            )
+            return
+        if status != "open":
+            await interaction.response.send_message("Voting on this one is closed.", ephemeral=True)
+            return
+        if user.bot:
+            return
+        if int(user.id) == int(author_id):
+            await interaction.response.send_message("You cannot vote on your own post.", ephemeral=True)
+            return
+        tier_row = await self.store.member_tier(user.id)
+        tier = tier_row[1] if tier_row else None
+        if record is None:
+            await community_vote.record_item(
+                self.store, panel_message_id=message.id, channel_id=message.channel.id,
+                target_message_id=message.id, author_id=author_id, kind=kind,
+            )
+        outcome = await community_vote.cast(
+            self.store, panel_message_id=message.id, voter_id=user.id, value=1 if action == "up" else -1, tier=tier
+        )
+        totals = await community_vote.totals(self.store, message.id)
+        await interaction.response.edit_message(content=community_vote.panel_text(kind, totals), view=community_vote.panel_view(author_id))
+        weight = community_vote.weight_for_tier(tier)
+        note = {
+            "added": f"Vote counted ({tier or 'Calm World'}: weight {weight}).",
+            "switched": f"Vote switched ({tier or 'Calm World'}: weight {weight}).",
+            "removed": "Vote taken back.",
+        }[outcome]
+        await interaction.followup.send(note, ephemeral=True)
+
     async def setup_hook(self) -> None:
         self.add_view(welcome.persistent_view())
         self.add_dynamic_items(answer_panel.PanelItem)
@@ -2935,6 +3018,8 @@ class ChaosXBot(discord.Client):
         print("[guard] dynamic items registered — cxmod:* quick actions on moderator notices", flush=True)
         self.add_dynamic_items(PlaybookDraftAction)
         print("[playbook] dynamic items registered — cxpb:* approve/edit/discard on playbook drafts", flush=True)
+        self.add_dynamic_items(community_vote.VoteButton)
+        print("[vote] dynamic items registered — cxvote:* community votes on jam ideas and submissions", flush=True)
         self.loop.create_task(self._watch_loop_lag())
         self._install_stall_watchdog()
         await self.store.init()
@@ -6220,6 +6305,8 @@ class ChaosXBot(discord.Client):
             print(f"[sticky] note failed: {type(exc).__name__}: {exc}", flush=True)
         if message.guild is not None and not (message.author and message.author.bot):
             asyncio.create_task(self.guard.inspect(message))
+            if community_vote.vote_target(message):
+                asyncio.create_task(self._attach_community_vote(message))
         # Internal restricted-persona scan runs BEFORE any capture so a
         # flagged message can never enter memory/history/profile contexts.
         if await self._handle_restricted_persona(message):
