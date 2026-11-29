@@ -3275,6 +3275,21 @@ class ChaosXBot(discord.Client):
             print(f"ChaosX MCP warmup failed: {type(exc).__name__}")
             return
         print("ChaosX MCP session ready")
+        # The first interface analysis in a fresh MCP process takes ~80-100 s on the 1 GB host and ~5 s after that
+        # (measured 2026-11-29). Pay it here, in the background, instead of inside the first member's /event.
+        started = time.monotonic()
+        try:
+            async with self.mcp_session.shared_session() as session:
+                await session.call_tool(
+                    "chaosx.visual_revision",
+                    {
+                        "workspaceId": self.settings.focus_mcp_workspace_id or self.settings.focus_mcp_workspace_name,
+                        "guiWindows": [{"windowName": "chaosx_warmup", "guiId": "chaosx_warmup"}],
+                    },
+                )
+            print(f"ChaosX MCP interface analysis warmed in {time.monotonic() - started:.0f}s", flush=True)
+        except Exception as exc:  # noqa: BLE001 - warming is best effort
+            print(f"ChaosX MCP interface warmup skipped: {type(exc).__name__}: {exc}", flush=True)
 
     def schedule_playtest_result_synthesis(
         self, *, delay_seconds: int = PLAYTEST_SYNTHESIS_DEBOUNCE_SECONDS
