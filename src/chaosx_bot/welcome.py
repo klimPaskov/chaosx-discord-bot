@@ -18,11 +18,13 @@ RULES_CHANNEL_ID = 1395464062367698974
 INTRO_CHANNEL_ID = 1523951448063479930
 WELCOME_CHANNEL_ID = 1395470053574574202
 ISSUES_CHANNEL_ID = 1490285093955309850
+HELP_CENTER_CHANNEL_ID = 1576569379028598914
 YOUTUBE_URL = "https://www.youtube.com/@ChaosRedux"
 
 HELP_EPHEMERAL = (
     "**How to ask me things.**\n\n"
-    "» Mention me — `@ChaosX how do I test an event?` — or use `/ask` with your question.\n"
+    f"» Ask in <#{HELP_CENTER_CHANNEL_ID}> — no mention needed there; I answer every question.\n"
+    "» Anywhere else, mention me — `@ChaosX how do I test an event?` — or use `/ask` with your question.\n"
     "» Ask about events, scenarios, mechanics, testing, the mod, or agentic HOI4 modding and MCP tools.\n"
     "» I answer in the channel, and you can rate the answer with the thumbs if it helped or missed.\n"
     "» `/memory` shows what I remember about you, and lets you wipe it."
@@ -76,11 +78,12 @@ def build_welcome_dm(
         "",
         "**What people do here**",
         f"» Learn the agentic HOI4 modding workflow — how to set up a coding agent on a mod and what it can do. {YOUTUBE_URL}",
-        "» Ask ChaosX, the server's bot, anything about modding: `@ChaosX how do focus trees handle prerequisites?` "
-        "or `/ask`. It answers in the channel, and you can rate the answer.",
+        f"» Ask anything in <#{HELP_CENTER_CHANNEL_ID}> — the tools, the workflow, the mod or the server. ChaosX, the "
+        "server's bot, answers every question there without a mention; screenshots and error text welcome.",
         "» Share what you are building, or borrow ideas from what others share — the event ideas forum and the "
         "vibe-coding channels are where that happens.",
-        f"» Get help with something broken: ask in <#{ISSUES_CHANNEL_ID}> with the error and the steps.",
+        f"» Something broken? Ask in <#{HELP_CENTER_CHANNEL_ID}> first; confirmed bugs go to GitHub with `/issue` "
+        f"(see <#{ISSUES_CHANNEL_ID}>).",
         f"» Say who you are in <#{INTRO_CHANNEL_ID}> if you want to be known here.",
         "",
         f"**The only rule that matters up front** — the numbered rules are in <#{RULES_CHANNEL_ID}>, and they are "

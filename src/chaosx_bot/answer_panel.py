@@ -395,7 +395,7 @@ class MemoryView(discord.ui.View):
 
 
 class SettingsModal(discord.ui.Modal, title="ChaosX settings"):
-    """A real popup: three dropdowns, one Save, and nothing left hanging in the channel."""
+    """A real popup: five dropdowns, one Save, and nothing left hanging in the channel."""
 
     def __init__(self, bot: Any, *, user_id: int) -> None:
         super().__init__()
@@ -449,10 +449,23 @@ class SettingsModal(discord.ui.Modal, title="ChaosX settings"):
             max_values=1,
             required=False,
         )
+        # Replaces the old "Hide answer" panel button (Hoops, 2026-11-28). Fifth and last top-level component —
+        # Discord caps a modal at five.
+        self.visibility = discord.ui.Select(
+            placeholder="Where should my answers go?",
+            options=[
+                discord.SelectOption(label="Public — in the channel", value="vis:public", emoji="💬"),
+                discord.SelectOption(label="Private — only I see them", value="vis:private", emoji="🙈"),
+            ],
+            min_values=1,
+            max_values=1,
+            required=False,
+        )
         self.add_item(discord.ui.Label(text="When should I answer you?", component=self.answer))
         self.add_item(discord.ui.Label(text="How much detail?", component=self.detail))
         self.add_item(discord.ui.Label(text="Feedback prompt", component=self.feedback))
         self.add_item(discord.ui.Label(text="Memory", component=self.memory))
+        self.add_item(discord.ui.Label(text="Where should my answers go?", component=self.visibility))
 
     async def on_submit(self, interaction: discord.Interaction) -> None:  # pragma: no cover - Discord only
         db_path = _db_path(self.bot)
@@ -487,6 +500,11 @@ class SettingsModal(discord.ui.Modal, title="ChaosX settings"):
             hours = {"fb:24": 24, "fb:week": 24 * 7, "fb:never": None}[choice]
             engagement.dismiss_feedback_prompt(db_path, self.user_id, hours=hours)
             changes.append({"fb:24": "feedback hidden for 24 hours", "fb:week": "feedback hidden for a week", "fb:never": "feedback hidden permanently"}[choice])
+
+        choice = (self.visibility.values or [""])[0]
+        if choice in ("vis:public", "vis:private"):
+            engagement.set_visibility_pref(db_path, self.user_id, choice.split(":", 1)[1])
+            changes.append("answers in the channel" if choice == "vis:public" else "private answers (only you see them)")
 
         pref = engagement.get_pref(db_path, self.user_id)
         summary = engagement.describe_auto_answer(pref)
@@ -768,9 +786,8 @@ class AnswerPanelView(discord.ui.View):
         if show_feedback:
             self.add_item(self._like_button())
             self.add_item(self._dislike_button())
-            self.add_item(self._dismiss_button())
-        # Always available: hiding an answer you already got is not feedback.
-        self.add_item(self._hide_button())
+        # "Hide feedback" and "Hide answer" are no longer on the panel (Hoops, 2026-11-28). Both choices live in
+        # Settings; the cxfb:hide / cxfb:hideans handlers stay so panels posted before this keep working.
 
     def _action_button(self, label: str, prompt: str, *, index: int = 0) -> discord.ui.Button:
         # Stable custom id: the same button keeps working after a restart, and the row it sits on can be rebuilt
@@ -953,6 +970,33 @@ _PANEL_KEYS = {
 }
 
 
+async def _redraw_without_hide_buttons(
+    interaction: discord.Interaction, bot: Any, *, question: str, answer: str, actions: list
+) -> None:
+    message = getattr(interaction, "message", None)
+    if message is None:
+        return
+    ids = {
+        getattr(child, "custom_id", None)
+        for row in (getattr(message, "components", None) or [])
+        for child in (getattr(row, "children", None) or [])
+    }
+    try:
+        await message.edit(
+            view=build_answer_panel(
+                bot,
+                question=question,
+                answer=answer,
+                user_id=interaction.user.id,
+                message_id=message.id,
+                actions=[tuple(a) for a in (actions or [])],
+                show_feedback=bool(ids & {"cxfb:up", "cxfb:down"}) or not ids,
+            )
+        )
+    except Exception as exc:
+        print(f"[panel] could not redraw legacy hide buttons: {type(exc).__name__}: {exc}", flush=True)
+
+
 async def handle_panel_click(interaction: discord.Interaction, key: str, *, deferred: bool = False) -> None:
     """Answer a panel click using the panel's stored subject, not in-memory objects.
 
@@ -983,19 +1027,22 @@ async def handle_panel_click(interaction: discord.Interaction, key: str, *, defe
     if key == "set":
         await view.settings_callback(interaction)
         return
-    if key == "hideans":
-        await interaction.response.send_message(
-            "Discord can't hide a channel message from just you. Pick what to do instead:",
-            ephemeral=True,
-            view=HideView(bot, message_id=message_id, user_id=interaction.user.id),
-        )
-        return
-    if key == "hide":
-        await interaction.response.send_message(
-            "How long should I stop asking for feedback?",
-            ephemeral=True,
-            view=DismissView(bot, user_id=interaction.user.id),
-        )
+    if key in ("hide", "hideans"):
+        # Legacy buttons on panels posted before they were removed: still do what they say, then redraw that
+        # panel without them so the old row converges on the new one.
+        if key == "hideans":
+            await interaction.response.send_message(
+                "Discord can't hide a channel message from just you. Pick what to do instead:",
+                ephemeral=True,
+                view=HideView(bot, message_id=message_id, user_id=interaction.user.id),
+            )
+        else:
+            await interaction.response.send_message(
+                "How long should I stop asking for feedback?",
+                ephemeral=True,
+                view=DismissView(bot, user_id=interaction.user.id),
+            )
+        await _redraw_without_hide_buttons(interaction, bot, question=question, answer=answer, actions=actions)
         return
     if key.startswith("act"):
         index = int(key[3:])

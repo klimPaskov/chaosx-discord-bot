@@ -330,6 +330,9 @@ from .routine_posts import (
     RELEASE_POSTS,
     ROUTINE_POSTS,
     SERVER_INTEL,
+    TOOL_RELEASES,
+    build_tool_release_prompt,
+    tool_release_fallback,
     RoutinePostResult,
     RoutinePostSpec,
     build_digest_prompt,
@@ -371,6 +374,9 @@ from . import tooling_sync
 from . import server_live
 from . import server_ops
 from . import welcome
+from . import help_center
+from . import projects
+from . import auto_issues
 from .answer_panel import build_answer_panel, suggest_actions
 from .grounding import citations, is_ungrounded_refusal, unverified_citations
 from .live_facts import set_capability_summary
@@ -1323,8 +1329,8 @@ async def send_private_answer(message: discord.Message, text: str) -> bool:
         try:
             await message.channel.send(
                 f"{message.author.mention} — your answers are set to private, but your DMs are closed, so I "
-                "could not deliver this one. Turn on DMs from server members, or set answers back to public with "
-                "the Hide answer button.",
+                "could not deliver this one. Turn on DMs from server members, or set answers back to public in "
+                "Settings (the ⚙️ button under any answer).",
                 allowed_mentions=targeted_mentions([message.author.id]),
             )
         except Exception:
@@ -1817,11 +1823,25 @@ def validate_issue_report(*, issue_type: str, title: str, description: str, step
         return "Please include a fuller description of what happened or what should change."
     if kind in ISSUE_TYPES_REQUIRING_LOG:
         if len(error_log_lines.strip()) < 20:
-            return "Bug/crash reports need the relevant `error.log` lines pasted into `error_log_lines`."
+            return "Bug/crash reports need the error text pasted in (the relevant `error.log` lines for the mod, the error or Copy diagnostics output for a tool)."
         if len((steps or "").strip()) < 10:
             return "Bug/crash reports need reproduction steps in `steps`."
         if len((actual or "").strip()) < 10:
             return "Bug/crash reports need `actual` behavior."
+    return None
+
+
+def validate_simple_issue(*, issue_type: str, title: str, description: str, error_text: str = "") -> str | None:
+    """The one-popup form: a title and a description are enough; the AI review judges the rest."""
+    kind = issue_type.casefold().strip()
+    if kind not in ISSUE_TYPES:
+        return f"Unsupported issue type `{issue_type}`. Use one of: {', '.join(sorted(ISSUE_TYPES))}."
+    if len(title.strip()) < 8:
+        return "Please use a clearer title, at least 8 characters."
+    if len(description.strip()) < 20:
+        return "Please describe what happened (or what should change) in a sentence or two."
+    if kind in ISSUE_TYPES_REQUIRING_LOG and len(error_text.strip()) < 20 and len(description.strip()) < 80:
+        return "For a bug or crash, paste the error text, or describe the steps and what went wrong in a bit more detail."
     return None
 
 
@@ -1838,7 +1858,7 @@ def format_github_issue_body(*, issue_type: str, title: str, description: str, s
     if actual.strip():
         sections.append(f"## Actual behavior\n{actual.strip()}")
     if error_log_lines.strip():
-        sections.append(f"## Relevant error.log lines\n```text\n{error_log_lines.strip()[:3500]}\n```")
+        sections.append(f"## Error output\n```text\n{error_log_lines.strip()[:3500]}\n```")
     sections.append(f"## Reporter / source\n- Reporter: {reporter or 'Discord user'}\n- Source: {source}\n- Created by ChaosX after validating required fields.")
     return "\n\n".join(sections)
 
@@ -1857,21 +1877,30 @@ async def submit_validated_issue(
     expected: str = "",
     actual: str = "",
     error_log_lines: str = "",
+    project_key: str = projects.DEFAULT_KEY,
+    relaxed: bool = False,
 ) -> tuple[bool, str, str | None]:
-    validation_error = validate_issue_report(
-        issue_type=issue_type,
-        title=title,
-        description=description,
-        steps=steps,
-        expected=expected,
-        actual=actual,
-        error_log_lines=error_log_lines,
+    project = projects.get(project_key)
+    # The mod keeps the settings override (tests point it at a sandbox repo); tools go to their own repos.
+    repo = bot.settings.github_repo if project.key == projects.DEFAULT_KEY else project.repo
+    validation_error = (
+        validate_simple_issue(issue_type=issue_type, title=title, description=description, error_text=error_log_lines)
+        if relaxed
+        else validate_issue_report(
+            issue_type=issue_type,
+            title=title,
+            description=description,
+            steps=steps,
+            expected=expected,
+            actual=actual,
+            error_log_lines=error_log_lines,
+        )
     )
     if validation_error:
         return False, validation_error, None
     issue_title = f"[{issue_type.title()}] {title.strip()}"
     lookup_ok, candidates, _lookup_error = await find_similar_github_issues(
-        bot.settings.github_repo,
+        repo,
         title=issue_title,
         description=description,
     )
@@ -1895,6 +1924,7 @@ async def submit_validated_issue(
             actual=actual,
             error_log_lines=error_log_lines,
             duplicate_candidates=candidates,
+            project_name=project.name,
         )
     if duplicate is not None:
         await bot.store.audit(
@@ -1922,9 +1952,9 @@ async def submit_validated_issue(
         actual=actual,
         error_log_lines=error_log_lines,
         reporter=reporter,
-        source=f"Discord /issue in guild {guild_id}, channel {channel_id}",
+        source=f"Discord /issue ({project.name}) in guild {guild_id}, channel {channel_id}",
     )
-    ok, result = await create_github_issue(bot.settings.github_repo, title=issue_title, body=body)
+    ok, result = await create_github_issue(repo, title=issue_title, body=body)
     await bot.store.audit(actor_id=actor_id, guild_id=guild_id, channel_id=channel_id, command="issue", summary=issue_title)
     await bot._award_contribution(
         user_id=actor_id, kind="bug_report", ref=f"issue:{issue_title}", guild_id=guild_id, channel_id=channel_id
@@ -1943,16 +1973,17 @@ async def ai_review_issue_report(
     actual: str = "",
     error_log_lines: str = "",
     duplicate_candidates: list[SimilarGitHubIssue] | None = None,
+    project_name: str = "Chaos Redux (the mod)",
 ) -> tuple[bool, str, SimilarGitHubIssue | None]:
     candidates = duplicate_candidates or []
     prompt = (
-        "Review this Chaos Redux Discord issue report before it is sent to GitHub. "
-        "Approve only if it is about Chaos Redux and has enough concrete information for the selected type. "
+        f"Review this Discord issue report for {project_name} before it is sent to that project's GitHub. "
+        f"Approve only if it is about {project_name} and has enough concrete information for the selected type. "
         "Also compare it with the candidate issues below. Mark it as a duplicate only when it clearly reports "
         "the same underlying problem; similar features or shared words are not enough. Never choose an issue "
         "number that is not listed. Reply with exactly one line starting with APPROVED:, REJECTED:, or "
         "DUPLICATE #<listed number>:.\n\n"
-        f"Type: {issue_type}\nTitle: {title}\nDescription: {description}\nSteps: {steps}\nExpected: {expected}\nActual: {actual}\nerror.log: {error_log_lines[:2500]}\n\n"
+        f"Project: {project_name}\nType: {issue_type}\nTitle: {title}\nDescription: {description}\nSteps: {steps}\nExpected: {expected}\nActual: {actual}\nError output: {error_log_lines[:2500]}\n\n"
         f"{candidate_review_context(candidates)}"
     )
     result = await run_hermes(
@@ -2086,6 +2117,8 @@ def community_help_text() -> str:
 Use ChaosX for Chaos Redux event info, scenario info, issue reports, testing notes, and cleaner idea/report drafts.
 
 ### Ask
+- **<#1576569379028598914>** — the help center. Ask anything there without mentioning ChaosX: HOI4 Mod Setup, the MCP tools, the agentic modding workflow, Chaos Redux, or this server. Post screenshots and error text; casual chat belongs in #bot-spam.
+- Anywhere else, mention `@ChaosX` with your question or use `/ask`.
 - `/modding` — quick overview of agentic HOI4 modding: the Mod Setup app, both MCP servers, skills and portrait workflows, with buttons to ask further.
 - ChaosX also answers **agentic HOI4 modding** questions: the HOI4 Mod Setup app, the Agent Tools and Live Tools MCP servers, skills, and the ComfyUI portrait workflows. Installing them, which server does what, a setup that errors out, or an MCP server that will not start — ask the same way and it will walk you through it.
 - Reply to a ChaosX answer to continue that conversation. ChaosX remembers what was discussed in that reply chain.
@@ -2108,7 +2141,7 @@ Use ChaosX for Chaos Redux event info, scenario info, issue reports, testing not
   - Reaching a tier also colours your name in the server with that tier's colour (the mod's own tier colours).
 
 ### Report or draft feedback
-- `/issue` — uses AI to review a report form; if approved, ChaosX formats it and sends it to GitHub Issues. Bug/crash forms ask for relevant `error.log` lines.
+- `/issue` — report a bug, crash or request for **Chaos Redux or any of the modding tools** (pick the project: the mod, HOI4 Mod Setup, Agent Tools, Live Tools, hoi4-imagegen, ComfyUI portraits, Agentic HOI4 Modding, or ChaosX). ChaosX reviews the form, checks for duplicates and files it in that project's GitHub Issues. Bug/crash forms ask for the error text (`error.log` lines, or Copy diagnostics for Mod Setup). Not sure it is a bug? Ask in <#1576569379028598914> first.
 - `/suggestion suggestion:<idea>` — uses AI to turn a rough suggestion into a clearer review note.
 - `/event-idea` — opens a short form (the idea plus optional type, cluster, world-end link and evolution stages). The bot drafts it and shows you a private **preview**: `Post to forum` files it, `Edit` reopens the form with your text, `Discard` throws it away. Nothing is saved or posted until you press a button.
   - Filing earns a little chaos; if the idea is accepted into the plan or reaches the mod, the author earns more.
@@ -2216,6 +2249,8 @@ class ChaosXBot(discord.Client):
         install_plain_message_defaults()
         super().__init__(intents=intents, allowed_mentions=safe_allowed_mentions())
         self.settings = settings
+        self.help_center = help_center.HelpCenter()
+        self.auto_issue_limiter = auto_issues.AutoIssueLimiter()
         self.tree = app_commands.CommandTree(self)
         self.store = Store(settings.db_path)
         self.answer_cache = AnswerCache(
@@ -2380,7 +2415,16 @@ class ChaosXBot(discord.Client):
         if self.guild_channels.needs_refresh() and not self._channels_refresh_inflight:
             self._channels_refresh_inflight = True
             asyncio.create_task(self._refresh_channels_background())
-        return self.guild_channels.channels_block()
+        block = self.guild_channels.channels_block()
+        hc = int(getattr(self.settings, "help_center_channel_id", 0) or 0)
+        if hc:
+            block += (
+                f"\n- Where to get help: <#{hc}> is the help center. Anyone can ask any question there — the tools, "
+                "the agentic modding workflow, Chaos Redux, HOI4 modding or this server — without mentioning ChaosX, "
+                "and ChaosX answers every one. Point members there when they are stuck, ask where to get help, or ask "
+                "how to reach the bot; casual chat belongs in #bot-spam."
+            )
+        return block
 
     def server_facts_block(self) -> str:
         """Prompt-ready server/bot identity facts (owner, bot maker, main dev)."""
@@ -2903,6 +2947,8 @@ class ChaosXBot(discord.Client):
         self.add_view(welcome.persistent_view())
         self.add_dynamic_items(answer_panel.PanelItem)
         print("[panel] dynamic items registered — cxfb:* buttons route to the panel handler", flush=True)
+        self.add_dynamic_items(ModerationQuickAction)
+        print("[guard] dynamic items registered — cxmod:* quick actions on moderator notices", flush=True)
         self.loop.create_task(self._watch_loop_lag())
         self._install_stall_watchdog()
         await self.store.init()
@@ -2947,6 +2993,7 @@ class ChaosXBot(discord.Client):
         self.add_view(TestingVoteOpenView(self, timeout=None))
         self.add_view(TestingPanelView(self, counts={}))
         self.add_view(IdeaBoardView(self))
+        self.add_view(IssueOpenView())
         # Suggested-next buttons are keyed by the action alone (`chaosx:suggest:<key>`), so this single
         # persistent registration keeps every footer the bot has ever posted clickable (Hoops,
         # 2026-09-23). Per-member relevance is recomputed on press, not baked into the button.
@@ -2994,7 +3041,7 @@ class ChaosXBot(discord.Client):
         )
         if routine_release_channel:
             await self.store.set_automation_destination(
-                ["routine_release_posts"],
+                ["routine_release_posts", "routine_tool_releases"],
                 str(routine_release_channel),
             )
         await self.webhook_server.start()
@@ -3271,6 +3318,7 @@ class ChaosXBot(discord.Client):
                 hour_utc=self.settings.dev_digest_hour_utc,
             ),
             replace(RELEASE_POSTS, interval_hours=self.settings.release_check_interval_hours),
+            TOOL_RELEASES,
             replace(
                 SERVER_INTEL,
                 weekday=self.settings.intel_digest_weekday,
@@ -5256,9 +5304,57 @@ class ChaosXBot(discord.Client):
                     results.append(await self._post_server_intel(spec, preview=preview))
                 else:
                     results.append(await self._post_dev_digest(spec, state=state, preview=preview))
+            elif spec.name == TOOL_RELEASES.name:
+                results.append(await self._post_tool_releases_if_changed(spec, state=state, preview=preview))
             else:
                 results.append(await self._post_release_if_changed(spec, state=state, preview=preview))
         return results
+
+    async def _post_tool_releases_if_changed(
+        self, spec: RoutinePostSpec, *, state: dict[str, Any], preview: bool
+    ) -> RoutinePostResult:
+        """#updates covers the tools too (Hoops, 2026-11-29): announce each new tool release once."""
+        now = utcnow().isoformat()
+        try:
+            seen: dict[str, str] = json.loads(str(state.get("detail") or "{}"))
+        except json.JSONDecodeError:
+            seen = {}
+        tracked = projects.release_projects()
+        releases = await asyncio.gather(*(github_latest_release(p.repo) for p in tracked))
+        current = {p.key: str((rel or {}).get("tag") or "") for p, rel in zip(tracked, releases)}
+        baseline = not seen
+        posted: list[str] = []
+        last: RoutinePostResult | None = None
+        for project, release in zip(tracked, releases):
+            tag = current[project.key]
+            if not release or not tag:
+                continue
+            if not preview and (baseline or seen.get(project.key) == tag):
+                continue
+            text, _source = await self._routine_post_text(
+                prompt=build_tool_release_prompt(project_name=project.name, release=release),
+                activity_label="tool release announcement",
+                fallback=tool_release_fallback(project_name=project.name, release=release),
+            )
+            last = await self._deliver_routine_post(spec, text=text, preview=preview)
+            if last.action == "posted":
+                posted.append(f"{project.key} {tag}")
+            if preview:
+                break
+        if not preview:
+            await self.store.record_routine_post(
+                spec.name,
+                checked_at=now,
+                posted_at=now if posted else "",
+                status="posted" if posted else ("baseline" if baseline else "unchanged"),
+                detail=json.dumps(current),
+            )
+        if last is not None:
+            last.detail = f"posted {posted}" if posted else last.detail
+            return last
+        return RoutinePostResult(
+            name=spec.name, action="baseline" if baseline else "unchanged", detail=json.dumps(current)
+        )
 
     def _guild_name_maps(self) -> tuple[dict[int, str], dict[int, str]]:
         """Live channel + member display names for readable intel output (no API calls)."""
@@ -7282,12 +7378,23 @@ class ModerationGuard:
         )
         if verdict.action == "none":
             return
+        # The buffer still holds the messages this verdict is about, so without this every later message re-ran
+        # the same verdict: two members collected 12-13 warnings (40 XP each) in three minutes on 2026-11-22,
+        # one per message they sent while complaining about the first one.
+        self.recent[author.id] = []
 
         if verdict.unsure:
             await self._to_moderators(
                 moderation_guard.unsure_request(
                     verdict, author=author.display_name, author_id=author.id, sample=buffer[-1].content
-                )
+                ),
+                view=moderation_quick_actions_view(
+                    user_id=author.id,
+                    channel_id=getattr(message.channel, "id", 0),
+                    message_id=message.id,
+                    rule=verdict.rule,
+                    jump_url=getattr(message, "jump_url", ""),
+                ),
             )
             moderation_cases.record_action(
                 self.bot.settings.db_path,
@@ -7377,7 +7484,7 @@ class ModerationGuard:
         elif action in {"timeout", "timeout_and_kick"}:
             minutes = 60 if action == "timeout" else 60 * 24 * 3
             try:
-                until = discord.utils.utcnow() + datetime.timedelta(minutes=minutes)
+                until = discord.utils.utcnow() + timedelta(minutes=minutes)
                 await author.timeout(until, reason=verdict.reason)
             except Exception as exc:
                 print(f"[guard] timeout failed: {type(exc).__name__}: {exc}", flush=True)
@@ -7426,7 +7533,8 @@ class ModerationApprovalView(discord.ui.View):
         if not await self._allowed(interaction):
             return
         guard = getattr(self.bot, "guard", None)
-        member = interaction.guild.get_member(self.target_id) if interaction.guild else None
+        # The bot runs without the members intent, so the cache is empty: resolve over REST.
+        member = await _resolve_member(interaction.guild, self.target_id) if interaction.guild else None
         if guard is not None and member is not None:
             await guard.enforce(self.original, self.verdict)
             text = f"Approved — {self.verdict.action} on <@{self.target_id}> (§ {self.verdict.rule})."
@@ -7441,6 +7549,289 @@ class ModerationApprovalView(discord.ui.View):
         await interaction.response.edit_message(
             content=f"Ignored — no action on <@{self.target_id}>.", view=None
         )
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Quick actions on "Unsure — no action taken" moderator notices (Hoops, 2026-11-28: "this should give me quick
+# action buttons"). Everything a click needs lives in the custom id, so a notice stays actionable across restarts.
+# ---------------------------------------------------------------------------------------------------------------
+
+MOD_QUICK_ACTIONS: dict[str, tuple[str, str, discord.ButtonStyle, str]] = {
+    # key: (label, emoji, style, recorded action)
+    "del": ("Delete message", "\U0001f5d1\ufe0f", discord.ButtonStyle.secondary, "delete"),
+    "warn": ("Warn", "\u26a0\ufe0f", discord.ButtonStyle.primary, "warn"),
+    "mute": ("Timeout 1h", "\U0001f507", discord.ButtonStyle.primary, "timeout"),
+    "ban": ("Ban", "\U0001f528", discord.ButtonStyle.danger, "ban"),
+    "ok": ("No action", "\u2705", discord.ButtonStyle.success, "dismissed"),
+}
+MOD_QUICK_ACTION_PERMISSION = {
+    "del": "manage_messages",
+    "warn": "manage_messages",
+    "ok": "manage_messages",
+    "mute": "moderate_members",
+    "ban": "ban_members",
+}
+_MOD_QUICK_REASON_RE = re.compile(r"^What I saw:\s*(.+)$", re.M)
+_MOD_QUICK_HANDLED: set[int] = set()
+
+
+def _claim_mod_click(interaction: discord.Interaction) -> bool:
+    try:
+        ident = int(interaction.id)
+    except Exception:
+        return True
+    if ident in _MOD_QUICK_HANDLED:
+        return False
+    _MOD_QUICK_HANDLED.add(ident)
+    if len(_MOD_QUICK_HANDLED) > 2000:
+        _MOD_QUICK_HANDLED.clear()
+    return True
+
+
+async def _resolve_member(guild, user_id: int):
+    """Cache first, then REST — the members intent is off, so the cache is usually empty."""
+    if guild is None:
+        return None
+    member = guild.get_member(int(user_id))
+    if member is not None:
+        return member
+    try:
+        return await guild.fetch_member(int(user_id))
+    except Exception:
+        return None
+
+
+def mod_quick_reason(notice_text: str) -> str:
+    match = _MOD_QUICK_REASON_RE.search(notice_text or "")
+    return match.group(1).strip() if match else "flagged by the moderation guard"
+
+
+class ModerationQuickAction(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"cxmod:(?P<act>del|warn|mute|ban|ok):(?P<uid>\d+):(?P<ch>\d+):(?P<mid>\d+):(?P<rule>[0-9.]{0,8})",
+):
+    def __init__(self, act: str, user_id: int, channel_id: int, message_id: int, rule: str = "") -> None:
+        label, emoji, style, _recorded = MOD_QUICK_ACTIONS[act]
+        rule = re.sub(r"[^0-9.]", "", rule or "")[:8]
+        super().__init__(
+            discord.ui.Button(
+                label=label,
+                emoji=emoji,
+                style=style,
+                custom_id=f"cxmod:{act}:{int(user_id)}:{int(channel_id)}:{int(message_id)}:{rule}",
+                row=0,
+            )
+        )
+        self.act = act
+        self.user_id = int(user_id)
+        self.channel_id = int(channel_id)
+        self.message_id = int(message_id)
+        self.rule = rule
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match, /):  # noqa: D401 - discord.py signature
+        return cls(match["act"], int(match["uid"]), int(match["ch"]), int(match["mid"]), match["rule"])
+
+    async def callback(self, interaction: discord.Interaction) -> None:  # pragma: no cover - Discord only
+        if not _claim_mod_click(interaction):
+            return
+        await handle_moderation_quick_action(
+            interaction.client,
+            interaction,
+            act=self.act,
+            user_id=self.user_id,
+            channel_id=self.channel_id,
+            message_id=self.message_id,
+            rule=self.rule,
+        )
+
+
+def moderation_quick_actions_view(
+    *, user_id: int, channel_id: int, message_id: int, rule: str = "", jump_url: str = ""
+) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    for act in MOD_QUICK_ACTIONS:
+        view.add_item(ModerationQuickAction(act, user_id, channel_id, message_id, rule))
+    if jump_url:
+        view.add_item(discord.ui.Button(label="Jump to message", url=jump_url, row=1))
+    return view
+
+
+def mod_quick_allowed(interaction: discord.Interaction, act: str, owner_id: int) -> bool:
+    if interaction.user.id == owner_id:
+        return True
+    perms = getattr(interaction.user, "guild_permissions", None)
+    return bool(perms and getattr(perms, MOD_QUICK_ACTION_PERMISSION.get(act, "administrator"), False))
+
+
+async def apply_moderation_quick_action(
+    bot,
+    guild,
+    *,
+    act: str,
+    user_id: int,
+    channel_id: int,
+    message_id: int,
+    rule: str,
+    reason: str,
+    actor_id: int,
+) -> list[str]:
+    """Carry out one moderator decision and report every step's real outcome."""
+    recorded = MOD_QUICK_ACTIONS[act][3]
+    steps: list[str] = []
+    if act == "ok":
+        moderation_cases.record_action(
+            bot.settings.db_path, user_id=user_id, action=recorded, rule=rule, reason=reason, actor_id=actor_id
+        )
+        steps.append("recorded as no action")
+        return steps
+
+    channel = bot.get_channel(channel_id)
+    if channel is None:
+        try:
+            channel = await bot.fetch_channel(channel_id)
+        except Exception as exc:
+            steps.append(f"channel FAILED ({type(exc).__name__})")
+            channel = None
+    if channel is not None:
+        try:
+            await channel.get_partial_message(message_id).delete()
+            steps.append("message deleted")
+        except discord.NotFound:
+            steps.append("message already gone")
+        except Exception as exc:
+            steps.append(f"delete FAILED ({type(exc).__name__})")
+
+    verdict_action = {"del": "delete", "warn": "warn", "mute": "timeout", "ban": "ban"}[act]
+    verdict = moderation_guard.Verdict(action=verdict_action, rule=rule, reason=reason)
+    dm_text, channel_text = moderation_guard.explain(verdict, author_id=user_id)
+    member = await _resolve_member(guild, user_id)
+    user = member
+    if user is None:
+        try:
+            user = await bot.fetch_user(user_id)
+        except Exception:
+            user = None
+    # DM before a ban: once banned, the bot can no longer reach them.
+    if user is not None and dm_text:
+        try:
+            await user.send(dm_text)
+            steps.append("DM sent")
+        except Exception as exc:
+            steps.append(f"DM FAILED ({type(exc).__name__})")
+    else:
+        steps.append("DM skipped (user not found)")
+
+    if act == "mute":
+        if member is None:
+            steps.append("timeout FAILED (not in the server)")
+        else:
+            try:
+                await member.timeout(timedelta(hours=1), reason=f"{reason} (§ {rule})")
+                steps.append("1h timeout applied")
+            except Exception as exc:
+                steps.append(f"timeout FAILED ({type(exc).__name__})")
+    elif act == "ban":
+        try:
+            await guild.ban(discord.Object(id=user_id), reason=f"{reason} (§ {rule})", delete_message_seconds=86400)
+            await guild.fetch_ban(discord.Object(id=user_id))
+            steps.append("banned (confirmed)")
+        except Exception as exc:
+            steps.append(f"ban FAILED ({type(exc).__name__})")
+
+    if channel is not None and channel_text:
+        try:
+            await channel.send(channel_text, allowed_mentions=safe_allowed_mentions())
+            steps.append("channel notice posted")
+        except Exception as exc:
+            steps.append(f"channel notice FAILED ({type(exc).__name__})")
+
+    moderation_cases.record_action(
+        bot.settings.db_path, user_id=user_id, action=recorded, rule=rule, reason=reason, actor_id=actor_id
+    )
+    print(f"[guard] quick action {act} on {user_id} by {actor_id}: {', '.join(steps)}", flush=True)
+    return steps
+
+
+class ModerationBanConfirmView(discord.ui.View):
+    def __init__(self, bot, *, notice: discord.Message | None, user_id: int, channel_id: int, message_id: int, rule: str, reason: str) -> None:
+        super().__init__(timeout=60)
+        self.bot = bot
+        self.notice = notice
+        self.args = dict(user_id=user_id, channel_id=channel_id, message_id=message_id, rule=rule, reason=reason)
+
+    @discord.ui.button(label="Yes, ban", emoji="\U0001f528", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction: discord.Interaction, _b: discord.ui.Button) -> None:
+        if not mod_quick_allowed(interaction, "ban", self.bot.settings.owner_id):
+            await interaction.response.send_message("You need Ban Members for that.", ephemeral=True)
+            return
+        await interaction.response.edit_message(content="Banning…", view=None)
+        steps = await apply_moderation_quick_action(
+            self.bot, interaction.guild, act="ban", actor_id=interaction.user.id, **self.args
+        )
+        await _resolve_mod_notice(self.notice, act="ban", actor_id=interaction.user.id, steps=steps)
+        await interaction.edit_original_response(content="Done — " + ", ".join(steps) + ".")
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, _b: discord.ui.Button) -> None:
+        await interaction.response.edit_message(content="Cancelled — nothing done.", view=None)
+
+
+async def _resolve_mod_notice(notice, *, act: str, actor_id: int, steps: list[str]) -> None:
+    """Stamp the notice with who decided what, and drop the buttons so nobody acts twice."""
+    if notice is None:
+        return
+    label = MOD_QUICK_ACTIONS[act][0]
+    base = (notice.content or "").replace("I did not want to punish a joke — pick an action below.", "").rstrip()
+    stamp = f"\n**Resolved — {label}** by <@{actor_id}> · {', '.join(steps)}."
+    text = (base + stamp)[:1990]
+    jump = None
+    for row in getattr(notice, "components", []) or []:
+        for child in getattr(row, "children", []) or []:
+            if getattr(child, "url", None):
+                jump = child.url
+    view = discord.ui.View(timeout=None)
+    if jump:
+        view.add_item(discord.ui.Button(label="Jump to message", url=jump))
+    try:
+        await notice.edit(content=text, view=view if jump else None, allowed_mentions=safe_allowed_mentions())
+    except Exception as exc:
+        print(f"[guard] could not stamp notice: {type(exc).__name__}: {exc}", flush=True)
+
+
+async def handle_moderation_quick_action(
+    bot, interaction: discord.Interaction, *, act: str, user_id: int, channel_id: int, message_id: int, rule: str
+) -> None:
+    print(f"[guard] quick action click {act} by {interaction.user.id} for {user_id}", flush=True)
+    if not mod_quick_allowed(interaction, act, bot.settings.owner_id):
+        await interaction.response.send_message("You do not have permission for that action.", ephemeral=True)
+        return
+    notice = getattr(interaction, "message", None)
+    reason = mod_quick_reason(getattr(notice, "content", "") or "")
+    if act == "ban":
+        await interaction.response.send_message(
+            f"Ban <@{user_id}> for **§ {rule or '?'}** — {reason}? This also deletes their last day of messages.",
+            view=ModerationBanConfirmView(
+                bot, notice=notice, user_id=user_id, channel_id=channel_id, message_id=message_id, rule=rule, reason=reason
+            ),
+            ephemeral=True,
+            allowed_mentions=safe_allowed_mentions(),
+        )
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    steps = await apply_moderation_quick_action(
+        bot,
+        interaction.guild,
+        act=act,
+        user_id=user_id,
+        channel_id=channel_id,
+        message_id=message_id,
+        rule=rule,
+        reason=reason,
+        actor_id=interaction.user.id,
+    )
+    await _resolve_mod_notice(notice, act=act, actor_id=interaction.user.id, steps=steps)
+    await interaction.followup.send("Done — " + ", ".join(steps) + ".", ephemeral=True)
 
 
 class MemoryForgetView(discord.ui.View):
@@ -7781,6 +8172,22 @@ async def handle_message_ask(bot: ChaosXBot, message: discord.Message) -> bool:
     )
     replies_to_known_chain = known_parent_turn is not None
     replies_to_bot = replies_to_known_chain or reply_resolved_to_bot(message, bot.user.id)
+    if any(
+        help_center.is_help_center(message.channel, channel)
+        for channel in (
+            int(getattr(bot.settings, "help_center_channel_id", 0) or 0),
+            int(getattr(bot.settings, "issues_channel_id", 0) or 0),
+        )
+    ):
+        handled = await handle_help_center_message(
+            bot,
+            message,
+            mentioned=mentioned,
+            replies_to_bot=replies_to_bot,
+            parent_bot_message_id=parent_bot_message_id if replies_to_known_chain else None,
+        )
+        if handled:
+            return True
     if not mentioned and not name_addressed and not replies_to_bot:
         # Designated banter channels: ordinary chat gets a reply instead of silence, so "hi" in
         # #bot-spam is answered the way a person would answer it (Hoops, 2026-10-25).
@@ -7904,6 +8311,183 @@ async def handle_message_ask(bot: ChaosXBot, message: discord.Message) -> bool:
         parent_bot_message_id=parent_bot_message_id if replies_to_known_chain else None,
     )
     return True
+
+
+async def handle_help_center_message(
+    bot: ChaosXBot,
+    message: discord.Message,
+    *,
+    mentioned: bool,
+    replies_to_bot: bool,
+    parent_bot_message_id: int | None,
+) -> bool:
+    """#help-center: every question answered without a mention, casual chat kept out (Hoops, 2026-11-29).
+
+    Returns False to fall through to the normal path (the owner talking to the bot uses the admin path)."""
+    settings = bot.settings
+    author_id = message.author.id
+    bot_spam = int(getattr(settings, "bot_spam_banter_channel_id", 0) or 1396551514469699765)
+    if author_id == settings.owner_id:
+        # Hoops helping someone here must not trigger an answer; addressing the bot still works as everywhere.
+        return not (mentioned or replies_to_bot)
+    bot_id = bot.user.id if bot.user else 0
+    mentions_other = any(
+        getattr(user, "id", 0) not in (bot_id, author_id) and not getattr(user, "bot", False)
+        for user in (getattr(message, "mentions", None) or [])
+    )
+    resolved = getattr(getattr(message, "reference", None), "resolved", None)
+    replies_to_human = bool(
+        resolved is not None
+        and getattr(getattr(resolved, "author", None), "id", 0) not in (bot_id, author_id)
+        and not getattr(getattr(resolved, "author", None), "bot", False)
+    )
+    if (mentions_other or replies_to_human) and not mentioned:
+        return True  # talking to another member — leave the conversation to them
+    content = message.content or ""
+    if mentioned and bot_id:
+        content = re.sub(rf"<@!?{bot_id}>", " ", content).strip()
+    kind = help_center.classify(
+        content,
+        has_attachments=bool(getattr(message, "attachments", None)),
+        in_followup=replies_to_bot or bot.help_center.in_followup(author_id),
+        domain_signal=has_domain_signal(content),
+    )
+    if kind == "ack":
+        return True
+    if kind == "casual":
+        action = bot.help_center.casual_action(author_id)
+        print(f"[help-center] casual line from {author_id}: {action}", flush=True)
+        try:
+            if action == "redirect":
+                await message.reply(
+                    help_center.redirect_text(bot_spam),
+                    mention_author=False,
+                    delete_after=60,
+                    allowed_mentions=safe_allowed_mentions(),
+                )
+            elif action == "remove":
+                await message.delete()
+                await message.channel.send(
+                    help_center.removed_text(author_id, bot_spam),
+                    delete_after=help_center.NOTICE_TTL_SECONDS,
+                    allowed_mentions=targeted_mentions([author_id]),
+                )
+        except Exception as exc:
+            print(f"[help-center] casual handling failed: {type(exc).__name__}: {exc}", flush=True)
+        return True
+
+    async def _answer(batch: list[discord.Message]) -> None:
+        last = batch[-1]
+        request = help_center.batch_request(batch)
+        if bot_id:
+            request = re.sub(rf"<@!?{bot_id}>", " ", request).strip()
+        if not request:
+            return
+        print(f"[help-center] answering {author_id}: {len(batch)} message(s)", flush=True)
+        answer = await run_public_ask_message(
+            bot,
+            last,
+            request,
+            parent_bot_message_id=parent_bot_message_id,
+            help_center_mode=True,
+            extra_messages=batch[:-1],
+        )
+        bot.help_center.note_answered(author_id)
+        if answer and getattr(settings, "auto_issue_enabled", True):
+            asyncio.create_task(maybe_file_auto_issue(bot, last, conversation=request, answer=answer))
+
+    bot.help_center.queue(message, _answer)
+    return True
+
+
+async def maybe_file_auto_issue(bot: ChaosXBot, message: discord.Message, *, conversation: str, answer: str) -> None:
+    """After a support answer: file a GitHub issue when the member hit a real defect (see auto_issues)."""
+    author_id = message.author.id
+    allowed, why = bot.auto_issue_limiter.allow(author_id)
+    if not allowed:
+        print(f"[auto-issue] skipped for {author_id}: {why}", flush=True)
+        return
+    try:
+        result = await _public_model_completion(
+            bot=bot,
+            system=auto_issues.TRIAGE_SYSTEM,
+            prompt=auto_issues.triage_prompt(
+                conversation=conversation, answer=answer, playbook=help_center.load_playbook()
+            ),
+            model=bot.settings.ask_model,
+            reasoning_effort="medium",
+            timeout_seconds=min(180, bot.settings.hermes_timeout_seconds),
+            activity_label="auto-issue triage",
+            actor_id=author_id,
+        )
+    except Exception as exc:
+        print(f"[auto-issue] triage failed: {type(exc).__name__}: {exc}", flush=True)
+        return
+    data = auto_issues.parse_triage(result.stdout or "")
+    ok, reason = auto_issues.should_file(data)
+    print(f"[auto-issue] triage for {author_id}: file={ok} ({reason})", flush=True)
+    if not ok or data is None:
+        return
+    project = projects.get(str(data.get("project")))
+    repo = bot.settings.github_repo if project.key == projects.DEFAULT_KEY else project.repo
+    kind = str(data.get("type") or "bug")
+    title = f"[{kind.title()}] {str(data.get('title') or '').strip()[:110]}"
+    lookup_ok, candidates, _err = await find_similar_github_issues(
+        repo, title=title, description=str(data.get("summary") or "")
+    )
+    if not lookup_ok:
+        print("[auto-issue] duplicate lookup failed; not filing", flush=True)
+        return
+    likely = [c for c in candidates if c.score >= auto_issues.DUPLICATE_SKIP_SCORE]
+    channel_name = str(getattr(message.channel, "name", "help-center"))
+    if likely:
+        top = max(likely, key=lambda c: c.score)
+        print(f"[auto-issue] already tracked as {repo}#{top.number} ({top.score:.2f})", flush=True)
+        try:
+            await message.channel.send(
+                f"This looks like a known problem, already tracked for **{project.name}**: <{top.url}>",
+                allowed_mentions=safe_allowed_mentions(),
+            )
+        except Exception:
+            pass
+        bot.auto_issue_limiter.note(author_id)
+        return
+    body = auto_issues.issue_body(
+        data,
+        reporter=getattr(message.author, "display_name", None) or str(message.author),
+        channel_name=channel_name,
+        jump_url=getattr(message, "jump_url", "") or "",
+    )
+    created, url = await create_github_issue(repo, title=title, body=body)
+    if not created:
+        print(f"[auto-issue] create failed: {url[:200]}", flush=True)
+        return
+    bot.auto_issue_limiter.note(author_id)
+    print(f"[auto-issue] filed {url} for {author_id}", flush=True)
+    try:
+        await bot.store.audit(
+            actor_id=author_id, guild_id=getattr(message.guild, "id", None), channel_id=message.channel.id,
+            command="auto issue", summary=f"{project.key}: {title} -> {url}",
+        )
+        await bot._award_contribution(
+            user_id=author_id, kind="bug_report", ref=f"auto-issue:{url}",
+            guild_id=getattr(message.guild, "id", None), channel_id=message.channel.id,
+        )
+    except Exception as exc:
+        print(f"[auto-issue] bookkeeping failed: {type(exc).__name__}: {exc}", flush=True)
+    try:
+        await message.channel.send(
+            f"I filed this as a {kind} for **{project.name}** so it gets fixed: <{url}>",
+            allowed_mentions=safe_allowed_mentions(),
+        )
+        mod_channel = bot.get_channel(int(bot.settings.moderator_channel_id or 0))
+        if mod_channel is not None:
+            await mod_channel.send(
+                f"Auto-filed from <#{message.channel.id}> (reporter <@{author_id}>): **{project.name}** — {title}\n<{url}>",
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+    except Exception:
+        pass
 
 
 async def run_admin_ask_message(bot: ChaosXBot, message: discord.Message, request: str, *, parent_bot_message_id: int | None = None) -> None:
@@ -9048,15 +9632,28 @@ async def run_voice_ask_stream(
         )
 
 
-async def run_public_ask_message(bot: ChaosXBot, message: discord.Message, request: str, *, parent_bot_message_id: int | None = None) -> None:
+async def run_public_ask_message(
+    bot: ChaosXBot,
+    message: discord.Message,
+    request: str,
+    *,
+    parent_bot_message_id: int | None = None,
+    help_center_mode: bool = False,
+    extra_messages: list[discord.Message] | None = None,
+) -> str | None:
+    """Answer a mention/reply ask (or a help-center batch). Returns the answer text that was sent, if any."""
     guild_id = message.guild.id if message.guild else None
     channel_id = getattr(message.channel, "id", None)
-    command_name = "reply ask" if parent_bot_message_id else "mention ask"
+    command_name = "help center" if help_center_mode else ("reply ask" if parent_bot_message_id else "mention ask")
     source_paths_allowed = public_ask_wants_sources(request)
     # The FTS query is synchronous SQLite; on a large index it blocks the loop for seconds, and every
     # interaction pressed in that window dies on Discord's 3-second ack limit. Run it off the loop.
+    # The help center gets a wider window: support answers need the edge cases, not just the top hit.
     reference_context = await asyncio.to_thread(
-        bot.knowledge.public_ask_context, request, include_sources=source_paths_allowed
+        bot.knowledge.public_ask_context,
+        request,
+        limit=10 if help_center_mode else 6,
+        include_sources=source_paths_allowed,
     )
     memory_context = await fetch_message_ask_chain_context(bot, bot_message_id=parent_bot_message_id, guild_id=guild_id, channel_id=channel_id, public_only=True)
     domain_context = reference_context or memory_context
@@ -9124,11 +9721,16 @@ async def run_public_ask_message(bot: ChaosXBot, message: discord.Message, reque
         except Exception:
             reply_context = ""
     addressed_context = addressed_message_context(
-        raw_content=message.content or "",
+        raw_content=request if help_center_mode else (message.content or ""),
         request=request,
         reply_context=reply_context,
         has_conversation=bool(conversation_context.strip() or channel_context.strip()),
     )
+    if help_center_mode:
+        bot_spam = int(getattr(bot.settings, "bot_spam_banter_channel_id", 0) or 1396551514469699765)
+        addressed_context = "\n\n".join(
+            part for part in (addressed_context, help_center.support_guide(bot_spam_channel_id=bot_spam)) if part
+        )
     # The facts read and the web search are independent, so they run together. The facts read is started here and
     # awaited when the prompt is assembled.
     facts_task = asyncio.create_task(
@@ -9145,6 +9747,9 @@ async def run_public_ask_message(bot: ChaosXBot, message: discord.Message, reque
     if (
         bot.settings.web_search_enabled
         and not looks_like_catalog_lookup(request)
+        # Help-center questions are about Hoops' own tools: a web search there is slow and pulls in unrelated
+        # "Chaos" pages, so it only runs when the local material is thin or the member asks for outside info.
+        and (not help_center_mode or needs_web_evidence(request, reference_context=reference_context))
     ):
         web_context, evidence = await bot.web.search_evidence(
             request,
@@ -9164,7 +9769,7 @@ async def run_public_ask_message(bot: ChaosXBot, message: discord.Message, reque
         user_context=await bot.user_context_for(message.author.id, exclude_message_id=message.id),
         server_rules=bot.rules_block(),
         server_channels=bot.channels_block(),
-        server_facts=await bot.facts_block_for_request(request, requester_id=message.author.id),
+        server_facts=await facts_task,
         known_users=await bot.known_users_block(),
         server_members=bot.members_block(),
         referenced_users=await bot.referenced_user_contexts_block(request),
@@ -9177,6 +9782,18 @@ async def run_public_ask_message(bot: ChaosXBot, message: discord.Message, reque
     # No thinking feed for mention asks: only slash commands can carry an
     # ephemeral ("only you can see this") message, and DMs are not used.
     images, attachment_text = await attachment_context_for(message, settings=bot.settings)
+    # A help-center burst: screenshots and logs posted in the lines before the last one belong to the same question.
+    for earlier in extra_messages or []:
+        if not getattr(earlier, "attachments", None) and "http" not in (earlier.content or ""):
+            continue
+        try:
+            more_images, more_text = await attachment_context_for(earlier, settings=bot.settings)
+        except Exception as exc:
+            print(f"[help-center] attachment read failed: {type(exc).__name__}: {exc}", flush=True)
+            continue
+        images = (more_images + images)[:4]
+        if more_text:
+            attachment_text = "\n\n".join(part for part in (more_text, attachment_text) if part)
     attachment_text = await context_attachment_text(
         message, settings=bot.settings, images=images, existing_text=attachment_text, client=bot
     )
@@ -9231,7 +9848,7 @@ async def run_public_ask_message(bot: ChaosXBot, message: discord.Message, reque
         else:
             await message.channel.send(content, allowed_mentions=safe_allowed_mentions())
     if private_set:
-        return
+        return memory_output
     if first_sent and result.ok and memory_output != PUBLIC_ASK_REDIRECT:
         await bot.store.record_message_ask_turn(
             mode="public",
@@ -9247,6 +9864,7 @@ async def run_public_ask_message(bot: ChaosXBot, message: discord.Message, reque
             output_excerpt=sanitize_admin_context_text(memory_output, limit=2500),
             keep_last=bot.settings.reply_memory_keep_last,
         )
+    return memory_output
 
 
 async def send_visuals_with_working_status(
@@ -10247,6 +10865,13 @@ async def run_hermes_command(
     # Background records ride in the memory block, not the request slot (see
     # _owner_memory_block): the prompt must end on the current owner request.
     owner_request = request
+    # Identity + live facts are awaited when the prompt is assembled; start the read now so it overlaps the
+    # context reads below. It was referenced there but never created on this path, so every slash command
+    # that reached prompt assembly (/ask, /suggestion, /playtest schedule, owner Hermes commands) died with
+    # NameError: facts_task (found by scripts/command_smoke.py, 2026-11-28).
+    facts_task = asyncio.create_task(
+        bot.facts_block_for_request(request, requester_id=interaction.user.id)
+    )
     admin_conversation_context = ""
     if owner_only:
         admin_conversation_context = await conversation_context_for(
@@ -10925,7 +11550,7 @@ async def run_suggestion(bot: "ChaosXBot", interaction: discord.Interaction, key
             await interaction.response.send_modal(EventIdeaModal(bot))
             return
         if key == "report_bug":
-            await interaction.response.send_modal(IssueReportModal(bot, "bug"))
+            await interaction.response.send_modal(IssueFormModal(bot))
             return
 
         await interaction.response.defer(ephemeral=ephemeral, thinking=False)
@@ -11460,18 +12085,136 @@ class TierPanelView(discord.ui.View):
         await interaction.response.send_message(note, ephemeral=True)
 
 
+ISSUE_TYPE_LABELS = (
+    ("bug", "Bug", "🐞"),
+    ("crash", "Crash", "💥"),
+    ("enhancement", "Feature / improvement request", "✨"),
+    ("balance", "Balance issue (mod)", "⚖️"),
+    ("cosmetic", "Cosmetic / text issue", "🎨"),
+    ("general", "Something else", "📝"),
+)
+
+
+class IssueFormModal(discord.ui.Modal):
+    """One popup for every report (Hoops, 2026-11-29: "the popup window appears and you just fill the fields").
+
+    Project and type are dropdowns inside the form, so `/issue` needs no options and the #issues button opens it
+    directly. Five components is Discord's modal ceiling: project, type, title, what happened, error text."""
+
+    def __init__(self, bot: ChaosXBot, *, project_key: str | None = None, issue_type: str | None = None) -> None:
+        super().__init__(title="Report an issue")
+        self.bot = bot
+        self.project = discord.ui.Select(
+            placeholder="Chaos Redux, Mod Setup, Agent Tools, …",
+            options=[
+                discord.SelectOption(label=p.name[:100], value=p.key, default=(p.key == (project_key or projects.DEFAULT_KEY)))
+                for p in projects.PROJECTS
+            ],
+            min_values=1,
+            max_values=1,
+            required=True,
+        )
+        self.kind = discord.ui.Select(
+            placeholder="Bug, crash, request, …",
+            options=[
+                discord.SelectOption(label=label, value=value, emoji=emoji, default=(value == (issue_type or "bug")))
+                for value, label, emoji in ISSUE_TYPE_LABELS
+            ],
+            min_values=1,
+            max_values=1,
+            required=True,
+        )
+        self.issue_title = discord.ui.TextInput(
+            label="Short title", placeholder="e.g. Setup stops at the MCP step on Windows", max_length=120, required=True
+        )
+        self.description = discord.ui.TextInput(
+            label="What happened?",
+            style=discord.TextStyle.paragraph,
+            placeholder="What you did, what you expected, and what happened instead.",
+            max_length=1800,
+            required=True,
+        )
+        self.error_text = discord.ui.TextInput(
+            label="Error text / logs (optional)",
+            style=discord.TextStyle.paragraph,
+            placeholder="error.log lines, the error message, or Mod Setup's Copy diagnostics output.",
+            max_length=3500,
+            required=False,
+        )
+        self.add_item(discord.ui.Label(text="What is it about?", component=self.project))
+        self.add_item(discord.ui.Label(text="What kind of report?", component=self.kind))
+        self.add_item(self.issue_title)
+        self.add_item(self.description)
+        self.add_item(self.error_text)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:  # pragma: no cover - Discord only
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        project_key = (self.project.values or [projects.DEFAULT_KEY])[0]
+        issue_type = (self.kind.values or ["bug"])[0]
+        ok, result, _issue_title = await submit_validated_issue(
+            self.bot,
+            actor_id=interaction.user.id,
+            guild_id=interaction.guild_id,
+            channel_id=interaction.channel_id,
+            reporter=str(interaction.user),
+            issue_type=issue_type,
+            title=str(self.issue_title.value),
+            description=str(self.description.value),
+            error_log_lines=str(self.error_text.value or ""),
+            project_key=project_key,
+            relaxed=True,
+        )
+        project = projects.get(project_key)
+        if ok:
+            await interaction.followup.send(
+                f"Filed — **{project.name}** · `{issue_type}`: {result}\nThanks! You can follow it on GitHub.",
+                ephemeral=True,
+                allowed_mentions=safe_allowed_mentions(),
+            )
+            channel = getattr(interaction, "channel", None)
+            if channel is not None and hasattr(channel, "send"):
+                try:
+                    await channel.send(
+                        f"New {issue_type} report for **{project.name}**: <{result}>",
+                        allowed_mentions=safe_allowed_mentions(),
+                    )
+                except Exception:
+                    pass
+            return
+        message = result if result.startswith("Duplicate report:") else f"Not filed yet — {result}"
+        await interaction.followup.send(
+            message + "\nPress **Report an issue** again (or `/issue`) to try with more detail.",
+            ephemeral=True,
+            allowed_mentions=safe_allowed_mentions(),
+        )
+
+
+class IssueOpenView(discord.ui.View):
+    """Persistent "Report an issue" button (pinned in #issues): one press, the form opens."""
+
+    def __init__(self) -> None:
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Report an issue", emoji="📝", style=discord.ButtonStyle.primary, custom_id="chaosx:issue:open")
+    async def open_form(self, interaction: discord.Interaction, _b: discord.ui.Button) -> None:  # pragma: no cover
+        await interaction.response.send_modal(IssueFormModal(interaction.client))  # type: ignore[arg-type]
+
+
 class IssueReportModal(discord.ui.Modal):
-    def __init__(self, bot: ChaosXBot, issue_type: str):
-        super().__init__(title=f"{issue_type.title()} issue report")
+    def __init__(self, bot: ChaosXBot, issue_type: str, project_key: str = projects.DEFAULT_KEY):
+        project = projects.get(project_key)
+        short = project.name.split(" (")[0]
+        super().__init__(title=f"{issue_type.title()} report · {short}"[:45])
         self.bot = bot
         self.issue_type = issue_type
+        self.project_key = project.key
         requires_log = issue_type in ISSUE_TYPES_REQUIRING_LOG
         self.issue_title = discord.ui.TextInput(label="Short title", max_length=120, required=True)
         self.description = discord.ui.TextInput(label="What happened / what should change?", style=discord.TextStyle.paragraph, max_length=1800, required=True)
         self.steps = discord.ui.TextInput(label="Steps to reproduce" if requires_log else "Steps / context", style=discord.TextStyle.paragraph, max_length=1200, required=requires_log)
         self.actual = discord.ui.TextInput(label="Actual behavior" if requires_log else "Current behavior / notes", style=discord.TextStyle.paragraph, max_length=1200, required=requires_log)
         self.error_or_expected = discord.ui.TextInput(
-            label="Relevant error.log lines" if requires_log else "Expected / desired result",
+            label=project.log_label[:45] if requires_log else "Expected / desired result",
             style=discord.TextStyle.paragraph,
             max_length=3500,
             required=requires_log,
@@ -11495,9 +12238,10 @@ class IssueReportModal(discord.ui.Modal):
             expected="" if requires_log else str(self.error_or_expected.value),
             actual=str(self.actual.value),
             error_log_lines=str(self.error_or_expected.value) if requires_log else "",
+            project_key=self.project_key,
         )
         if ok:
-            await interaction.followup.send(f"GitHub issue created: {result}\nIssue type: `{self.issue_type}`", ephemeral=False, allowed_mentions=safe_allowed_mentions())
+            await interaction.followup.send(f"GitHub issue created: {result}\nProject: **{projects.get(self.project_key).name}** · type: `{self.issue_type}`", ephemeral=False, allowed_mentions=safe_allowed_mentions())
         else:
             if result.startswith("Duplicate report:"):
                 message = result
@@ -11859,7 +12603,12 @@ def register_commands(bot: ChaosXBot) -> None:
             return
         await interaction.response.send_modal(EventIdeaModal(bot))
 
-    @bot.tree.command(name="issue", description="AI-review a report form, then create a GitHub issue if approved.")
+    @bot.tree.command(name="issue", description="Report a bug or request for Chaos Redux or any of the modding tools.")
+    @app_commands.describe(
+        project="Optional — you can pick it in the form",
+        issue_type="Optional — you can pick it in the form",
+    )
+    @app_commands.choices(project=[app_commands.Choice(name=p.name, value=p.key) for p in projects.PROJECTS])
     @app_commands.choices(issue_type=[
         app_commands.Choice(name="Bug", value="bug"),
         app_commands.Choice(name="Crash", value="crash"),
@@ -11870,7 +12619,8 @@ def register_commands(bot: ChaosXBot) -> None:
     ])
     async def chaosx_issue(
         interaction: discord.Interaction,
-        issue_type: app_commands.Choice[str],
+        project: app_commands.Choice[str] | None = None,
+        issue_type: app_commands.Choice[str] | None = None,
     ) -> None:
         if not await public_gate(interaction, settings):
             return
@@ -11882,8 +12632,14 @@ def register_commands(bot: ChaosXBot) -> None:
                 allowed_mentions=safe_allowed_mentions(),
             )
             return
-        kind = issue_type.value
-        await interaction.response.send_modal(IssueReportModal(bot, kind))
+        # Both options are optional prefills: the popup opens straight away and asks for everything itself.
+        await interaction.response.send_modal(
+            IssueFormModal(
+                bot,
+                project_key=project.value if project else None,
+                issue_type=issue_type.value if issue_type else None,
+            )
+        )
 
 
     @playtest.command(name="schedule", description="AI-draft a playtest plan from one plain-English request.")

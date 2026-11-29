@@ -355,6 +355,7 @@ DEFAULT_AUTOMATIONS = {
     "release_announcement_posting": 0,
     "routine_dev_digest": 1,
     "routine_release_posts": 1,
+    "routine_tool_releases": 1,
     "routine_server_intel": 1,
 }
 
@@ -370,6 +371,7 @@ AUTOMATION_DESCRIPTIONS = {
     "weekly_content_dump": "Image-led weekly content-dump post. Posts only when enough fresh visuals/assets exist.",
     "release_announcement_posting": "DEPRECATED and superseded by routine_release_posts, which posts release announcements from the live mod version. Kept only so the registry row stays visible; safe to leave disabled.",
     "routine_dev_digest": "Autonomous weekly dev digest: real commit/catalog/issue/Q&A facts, posted once a week to the routine posts channel.",
+    "routine_tool_releases": "Autonomous tool release announcements: posts in #updates when one of the modding tools publishes a new GitHub release.",
     "routine_release_posts": "Autonomous release announcements: posts when the mod version in descriptor.mod changes (or a GitHub release appears).",
     "routine_server_intel": "Private weekly server-intel DM to the owner: what people asked, where ChaosX could not help, activity, moderation, and his admin actions.",
 }

@@ -92,7 +92,7 @@ def test_explanation_cites_the_rule_in_both_places():
 
 
 def test_established_member_bans_need_owner_approval():
-    verdict = guard.analyse([msg(1, 10, content="free nitro gift here")], member_is_established=True)
+    verdict = guard.analyse([msg(1, 10, content="free nitro gift here https://nitro-gift.example/claim")], member_is_established=True)
     assert verdict.needs_owner_approval is True
     request = guard.approval_request(verdict, author="member", author_id=42, sample="free nitro gift here")
     assert "§ 4.3" in request and "<@42>" in request and "✅" in request
@@ -115,9 +115,10 @@ def test_same_line_flooded_in_one_channel_is_spam():
 
 
 def test_a_burst_in_one_channel_is_spam():
-    messages = [msg(i, 99, content=f"line {i}", minutes=i * 0.005) for i in range(9)]
+    messages = [msg(i, 99, content=f"line {i}", minutes=i * 0.005) for i in range(12)]
     verdict = guard.analyse(messages)
     assert verdict.action == "warn" and verdict.rule == "7.1"
+    assert "same message" not in verdict.reason  # a burst is not a repeat; say what actually happened
 
 
 def test_short_chatter_is_not_a_flood():
@@ -129,3 +130,34 @@ def test_conversation_in_one_channel_is_not_a_flood():
     lines = ["how does zombie outbreak work", "thanks", "and the focus tree?", "ok cool", "bye"]
     messages = [msg(i, 99, content=text, minutes=i) for i, text in enumerate(lines)]
     assert guard.analyse(messages).action == "none"
+
+
+def test_fast_support_conversation_is_not_a_flood():
+    """2026-11-28: Darthbias answering setup questions was warned for flooding and lost 7 messages."""
+    lines = [
+        ("yes", 0), ("and now that i check the folder seems to installed things so thats nice", 12),
+        ("but i get this", 15), ("", 18), ("so now i just close it?", 23), ("instead of doing undo changes?", 32),
+        ("HOI4 Mod Setup 0.9.6 on Windows\n2026-11-26T18:59:47Z analysis process error: AI provider returned HTTP 405\n"
+         "2026-11-26T18:59:58Z analysis process error: AI provider returned HTTP 405", 47),
+        ("those would be diagnostics", 55),
+    ]
+    messages = [msg(i, 99, content=text, minutes=sec / 60) for i, (text, sec) in enumerate(lines)]
+    assert guard.analyse(messages).action == "none"
+
+
+def test_lively_chat_burst_is_not_a_flood():
+    """2026-11-22: eight chatty lines in a minute in #general earned a warning per message."""
+    lines = ["damn boi he thick", "yeheah boii", "dank memes are back boii", "Ship it!", "GG!",
+             "<:chaosx_hunger:1566852136107516084>", "wanna play gta", "bro what"]
+    messages = [msg(i, 99, content=text, minutes=i * 0.12) for i, text in enumerate(lines)]
+    assert guard.analyse(messages).action == "none"
+
+
+def test_pasted_log_timestamps_are_not_a_phone_number():
+    text = "returned HTTP 405\n2026-11-26T18:59:58Z analysis process error: AI provider returned HTTP 404"
+    assert guard.analyse([msg(1, 10, content=text)]).action == "none"
+
+
+def test_warning_others_about_a_scam_is_not_a_scam():
+    assert guard.analyse([msg(1, 10, content="<@1> stop sending that free nitro link")]).action == "none"
+    assert guard.analyse([msg(1, 10, content="free nitro here discord-gift.ru/claim")]).rule == "4.3"

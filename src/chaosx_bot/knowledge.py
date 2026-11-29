@@ -996,7 +996,9 @@ class Knowledge:
         return text
 
     def _cluster_member_lines(self, members: str) -> list[str]:
-        ids = re.findall(r"\d+", members or "")
+        # The workbook lists one membership row per event variant ("4, 4, 4, 4, 7, 7, ..."), so the same event
+        # used to be printed four times under one cluster. One line per event.
+        ids = list(dict.fromkeys(str(int(i)) for i in re.findall(r"\d+", members or "")))
         if not ids:
             return []
         conn = connect(self.db_path)

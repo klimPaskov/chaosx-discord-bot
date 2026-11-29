@@ -32,10 +32,16 @@ IMMEDIATE_BAN_RULES = ("2.2", "4.1", "5.1", "4.3", "5.4")  # slurs, NSFW, doxxin
 # Flood limits (Hoops, 2026-11-05: "flooding one channel also counts as spam"). The raid detector
 # above needs three channels, so a member who posts the same line 169 times in #bot-spam never
 # tripped anything at all.
-FLOOD_REPEAT_COUNT = 3
+#
+# 2026-11-28: the burst rule fired on ordinary fast chat — a member answering a support question in short lines
+# ("yes", "so now i just close it?", a pasted error log) posted 8 messages in a minute, was warned for "the same
+# message (8 times)" and lost 7 messages. A burst is now bot speed (12 lines in 20 seconds) and mostly
+# low-content, and a repeat needs 4 identical lines of real text.
+FLOOD_REPEAT_COUNT = 4
 FLOOD_REPEAT_WINDOW_MINUTES = 10
-FLOOD_BURST_COUNT = 8
-FLOOD_BURST_WINDOW_SECONDS = 60
+FLOOD_REPEAT_MIN_CHARS = 8
+FLOOD_BURST_COUNT = 12
+FLOOD_BURST_WINDOW_SECONDS = 20
 
 _LINK_RE = re.compile(r"(?:https?://|www\.)\S+", re.I)
 _INVITE_RE = re.compile(r"(?:discord\.gg|discord(?:app)?\.com/invite)/\S+", re.I)
@@ -53,8 +59,31 @@ _THREAT_RE = re.compile(
     r"i will (?:dox|swat|raid) (?:you|your))\b"
 )
 # Personal data: phone numbers, addresses with a house number, email addresses, ID-like numbers.
-_PHONE_RE = re.compile(r"(?<!\d)(?:\+\d{1,3}[\s-]?)?(?:\d[\s-]?){9,14}\d(?!\d)")
+# Separators are spaces/dashes on one line: a newline between "HTTP 405" and a log timestamp is not a number.
+_PHONE_RE = re.compile(r"(?<![\d:.])(?:\+\d{1,3}[ \t-]?)?(?:\d[ \t-]?){9,14}\d(?![\d:])")
+# A bare digit run is only a phone number when something says so: a `+` prefix, phone-style grouping, or phone
+# wording nearby. Error codes, ids and timestamps are long digit runs too — "exit code 2316632080" in a pasted
+# tool error was escalated as doxxing (2026-11-28).
+_PHONE_CONTEXT_RE = re.compile(
+    r"(?i)\b(?:phone|call|text me|whats\s?app|telegram|signal|number|tel|mobile|cell|dial|ring me|contact)\b"
+)
+_TECH_NUMBER_CONTEXT_RE = re.compile(
+    r"(?i)(?:\b(?:exit|error|code|status|errno|id|pid|hash|commit|build|version|seed|port|timestamp|"
+    r"steam|workshop|line|offset|size|bytes|ms|checksum|http|https|utc|gmt)\b|0x)"
+)
 _EMAIL_RE = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]{2,}\b")
+def _looks_like_phone(text: str) -> bool:
+    for match in _PHONE_RE.finditer(text or ""):
+        raw = match.group(0).strip()
+        before = text[max(0, match.start() - 40) : match.start()]
+        phone_words = bool(_PHONE_CONTEXT_RE.search(before) or _PHONE_CONTEXT_RE.search(text[match.end() : match.end() + 20]))
+        if _TECH_NUMBER_CONTEXT_RE.search(before) and not phone_words:
+            continue
+        if raw.startswith("+") or re.search(r"[\s-]", raw) or phone_words:
+            return True
+    return False
+
+
 _ADDRESS_RE = re.compile(
     r"(?i)\b\d{1,4}\s+[A-Za-z][A-Za-z'.-]*(?:\s+[A-Za-z][A-Za-z'.-]*){0,3}\s+"
     r"(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|boulevard|blvd|court|ct|way)\b"
@@ -124,8 +153,10 @@ def _link_spam(messages: list[Message], *, window_minutes: int = 10, channels: i
     return False
 
 
-def _flood(messages: list[Message]) -> tuple[int, list[int]] | None:
-    """Same line repeated, or a burst in one channel. Returns (count, ids of the extra copies)."""
+def _flood(messages: list[Message]) -> tuple[str, int, list[int]] | None:
+    """Same line repeated, or a bot-speed burst in one channel.
+
+    Returns (kind, count, ids of the extra copies) where kind is "repeat" or "burst"."""
     from .chat_gate import normalize
 
     ordered = sorted(messages, key=lambda m: m.created_at)
@@ -136,13 +167,13 @@ def _flood(messages: list[Message]) -> tuple[int, list[int]] | None:
         groups: dict[str, list[Message]] = {}
         for entry in recent:
             key = normalize(entry.content)
-            if len(key) < 6:  # "hi", "gg" and "lol" are conversation, not a flood
+            if len(key) < FLOOD_REPEAT_MIN_CHARS:  # "hi", "gg", "yes" and "lol" are conversation, not a flood
                 continue
             groups.setdefault(key, []).append(entry)
         for _key, group in groups.items():
             if len(group) >= FLOOD_REPEAT_COUNT:
-                return len(group), [m.id for m in group[1:]]
-    # A burst of any text inside one minute, one channel.
+                return "repeat", len(group), [m.id for m in group[1:]]
+    # A burst inside a few seconds, one channel — faster than a person types — made mostly of short lines.
     burst_window = timedelta(seconds=FLOOD_BURST_WINDOW_SECONDS)
     per_channel: dict[int, list[Message]] = {}
     for entry in ordered:
@@ -150,8 +181,11 @@ def _flood(messages: list[Message]) -> tuple[int, list[int]] | None:
     for rows in per_channel.values():
         for start in rows:
             recent = [m for m in rows if start.created_at <= m.created_at <= start.created_at + burst_window]
-            if len(recent) >= FLOOD_BURST_COUNT:
-                return len(recent), [m.id for m in recent[1:]]
+            if len(recent) < FLOOD_BURST_COUNT:
+                continue
+            short = sum(1 for m in recent if len(normalize(m.content)) < 15)
+            if short * 2 >= len(recent):
+                return "burst", len(recent), [m.id for m in recent[1:]]
     return None
 
 
@@ -187,7 +221,12 @@ def analyse(
             delete_message_ids=[latest.id],
         )
 
-    if _NITRO_RE.search(latest.content):
+    # A scam needs a link: "stop sending that free nitro link" is a member warning others, and it drew a ban.
+    if _NITRO_RE.search(latest.content) and (
+        _LINK_RE.search(latest.content)
+        or _INVITE_RE.search(latest.content)
+        or re.search(r"\b[\w-]+\.[a-z]{2,6}/\S", latest.content, re.I)
+    ):
         return Verdict(
             action="ban",
             rule="4.3",
@@ -207,7 +246,7 @@ def analyse(
             needs_owner_approval=member_is_established,
         )
 
-    if _PHONE_RE.search(latest.content) or _EMAIL_RE.search(latest.content) or _ADDRESS_RE.search(latest.content):
+    if _looks_like_phone(latest.content) or _EMAIL_RE.search(latest.content) or _ADDRESS_RE.search(latest.content):
         return Verdict(
             action="delete",
             rule="5.1",
@@ -245,11 +284,16 @@ def analyse(
 
     flood = _flood(messages)
     if flood is not None:
-        count, extra_ids = flood
+        kind, count, extra_ids = flood
+        reason = (
+            f"flooding one channel with the same message ({count} times)"
+            if kind == "repeat"
+            else f"flooding one channel ({count} messages in {FLOOD_BURST_WINDOW_SECONDS} seconds)"
+        )
         return Verdict(
             action="warn",
             rule="7.1",
-            reason=f"flooding one channel with the same message ({count} times)",
+            reason=reason,
             confidence=0.9,
             delete_message_ids=extra_ids,
         )
@@ -309,5 +353,5 @@ def unsure_request(verdict: Verdict, *, author: str, author_id: int, sample: str
         f"Possible rule: **§ {verdict.rule or '?'}** · confidence {verdict.confidence:.0%}\n"
         f"What I saw: {verdict.reason}\n"
         f"Sample: `{sample[:200]}`\n"
-        "I did not want to punish a joke. Tell me if this needs action."
+        "I did not want to punish a joke — pick an action below."
     )

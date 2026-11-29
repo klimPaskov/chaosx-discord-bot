@@ -87,7 +87,20 @@ SERVER_INTEL = RoutinePostSpec(
     delivery="owner_dm",
 )
 
-ROUTINE_POSTS: tuple[RoutinePostSpec, ...] = (DEV_DIGEST, RELEASE_POSTS, SERVER_INTEL)
+TOOL_RELEASES = RoutinePostSpec(
+    name="routine_tool_releases",
+    label="Tool release announcements",
+    description=(
+        "Posts a short announcement in #updates when one of the modding tools (Mod Setup, Agent Tools, Live Tools, "
+        "hoi4-imagegen, ComfyUI portraits, Agentic HOI4 Modding) publishes a new GitHub release. First run records "
+        "the current releases as the baseline and stays quiet."
+    ),
+    kind="release",
+    interval_hours=3,
+    channel_setting="routine_release_channel_id",
+)
+
+ROUTINE_POSTS: tuple[RoutinePostSpec, ...] = (DEV_DIGEST, RELEASE_POSTS, TOOL_RELEASES, SERVER_INTEL)
 
 DIGEST_WINDOW_DAYS = 7
 MAX_NOTABLE_COMMITS = 12
@@ -971,3 +984,30 @@ class RoutinePostResult:
     message_id: int | None = None
     text: str = ""
     facts: dict[str, Any] = field(default_factory=dict)
+
+
+def build_tool_release_prompt(*, project_name: str, release: dict[str, Any], max_chars: int = 900) -> str:
+    return f"""Write a short release announcement for the Chaos Redux Discord #updates channel.
+
+Facts (use only these, invent nothing, no pings/mentions):
+- Tool: {project_name}
+- Release: {release.get('name') or release.get('tag')} (tag {release.get('tag')})
+- Link: {release.get('url')}
+- Release notes:
+{(release.get('body') or '(none)')[:1200]}
+
+Write:
+1. A title line: "**{project_name} {release.get('tag')}**".
+2. Two to four bullets of what changed for users, from the release notes only (no file paths, no internal refactors).
+3. One closing line: update through HOI4 Mod Setup (or the tool's usual update path), the link, and that questions go
+   to the help center.
+
+Keep it under {max_chars} characters, plain Discord markdown, no pings, no promises."""
+
+
+def tool_release_fallback(*, project_name: str, release: dict[str, Any]) -> str:
+    notes = [line.strip("-* ").strip() for line in (release.get("body") or "").splitlines() if line.strip().startswith(("-", "*"))]
+    lines = [f"**{project_name} {release.get('tag')}**", ""]
+    lines += [f"- {n}" for n in notes[:4] if n]
+    lines += ["", f"Release notes: <{release.get('url')}> · questions go to the help center."]
+    return sanitize_post("\n".join(lines))

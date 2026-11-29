@@ -242,6 +242,18 @@ class Settings(BaseSettings):
     memory_exclude_channels: str = Field(default="", description="Comma-separated channel ids whose messages never feed durable member memory")
     moderation_dry_run: bool = Field(default=True, description="Log moderation decisions without acting")
     moderator_channel_id: int = Field(default=1395464062367698977, description="Channel for unsure cases and ban approvals")
+    help_center_channel_id: int = Field(
+        default=1576569379028598914,
+        description="#help-center: every question is answered without a mention; casual chat is redirected to #bot-spam",
+    )
+    issues_channel_id: int = Field(
+        default=1490285093955309850,
+        description="#issues: problem reports get a support answer without a mention, like #help-center",
+    )
+    auto_issue_enabled: bool = Field(
+        default=True,
+        description="File GitHub issues autonomously when a support conversation shows a real bug (auto_issues.py)",
+    )
     banter_channel_ids: str = Field(
         default="1396551514469699765",
         description="Comma-separated channels where ChaosX answers casual chat freely, without a mention or a question",

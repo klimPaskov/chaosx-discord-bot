@@ -197,8 +197,10 @@ def test_dismiss_controls_use_the_red_cross():
         bot=None, question="q", answer="a", user_id=1, message_id=2,
         actions=[("One", "one?")], show_feedback=True,
     )
-    hide = next(child for child in panel.children if getattr(child, "label", None) == "Hide feedback")
-    assert str(hide.emoji) == "❌"
+    labels = [getattr(child, "label", None) for child in panel.children]
+    # Hoops, 2026-11-28: no hide buttons on the answer panel — Settings covers both.
+    assert "Hide feedback" not in labels and "Hide answer" not in labels
+    assert labels == ["One", "Helpful", "Not helpful", "Settings"]
     settings = SettingsView(None, user_id=1)
     off_week = next(child for child in settings.children if getattr(child, "label", None) == "Off for a week")
     assert str(off_week.emoji) == "❌"
@@ -295,3 +297,13 @@ def test_a_fixed_action_set_reaches_the_panel():
     )
     labels = [getattr(child, "label", None) for child in view.children]
     assert "Install the MCPs" in labels and "A server won't start" in labels
+
+
+
+def test_settings_modal_offers_private_answers_now_that_the_hide_button_is_gone():
+    from chaosx_bot.answer_panel import SettingsModal
+
+    modal = SettingsModal(None, user_id=1)
+    assert len(modal.children) == 5  # Discord's ceiling for a modal
+    values = [o.value for o in modal.visibility.options]
+    assert values == ["vis:public", "vis:private"]
