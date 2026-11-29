@@ -159,7 +159,9 @@ def test_catalog_discovers_dynamic_country_selector(tmp_path: Path) -> None:
 def test_focus_tree_command_is_registered() -> None:
     bot = ChaosXBot(Settings(discord_token="dummy", command_guild_id=None, allowed_guild_id=None))
     register_commands(bot)
-    assert {command.name for command in bot.tree.get_commands()} >= {"event", "focus-tree", "event-chain", "scripted-gui"}
+    names = {command.name for command in bot.tree.get_commands()}
+    assert names >= {"event", "preview"}
+    assert not names & {"focus-tree", "event-chain", "scripted-gui", "tech-tree", "ui-preview"}
     admin = next(command for command in bot.tree.get_commands() if command.name == "admin")
     assert "restart" in {command.name for command in getattr(admin, "commands", [])}
 
@@ -707,7 +709,7 @@ def test_new_lookup_commands_are_registered_and_listed_in_help() -> None:
     bot = ChaosXBot(Settings(discord_token="dummy", command_guild_id=None, allowed_guild_id=None))
     register_commands(bot)
     names = {command.name for command in bot.tree.get_commands()}
-    assert {"docs", "ui-preview", "tech-tree"} <= names
+    assert {"docs", "preview"} <= names
     help_text = community_help_text()
-    for command in ("/docs", "/ui-preview", "/tech-tree"):
+    for command in ("/docs", "/preview", "Tech tree", "Interface window"):
         assert command in help_text

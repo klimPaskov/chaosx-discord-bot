@@ -34,9 +34,9 @@
 
 ## Current command shape
 
-- Public: `/help`, `/ask`, direct `@ChaosX <question>` mentions, `/event`, `/scenario`, `/cluster`, `/status`, `/testing`, `/suggestion`, `/event-idea`, `/issue`, `/playtest report`, `/playtest summary`.
+- Public: `/help`, `/ask`, direct `@ChaosX <question>` mentions, `/memory`, `/modding`, `/event`, `/preview`, `/docs`, `/scenario`, `/cluster`, `/status`, `/tiers`, `/suggestion`, `/ideas`, `/event-idea`, `/issue`, `/playtest queue`, `/playtest report`, `/playtest summary`. Member-facing server text (channel map, #info posts, `/help`, welcome pointers) renders from `server_map.py`.
 - Protected owner shortcuts: `/admin ask`, `/admin help`, `/admin health`, `/admin sync`, `/admin reindex`, `/admin automation`, `/admin autoscan`, `/admin jobs`, `/admin permissions-audit`, protected `/playtest schedule request:<plain English>` and `/playtest cancel`.
-- Removed from the user command surface: `/server`, `/hermes`, `/work`, `/admin config`, `/admin rollback`, `/search`, `/mechanic`, and tiny role-management commands.
+- Removed from the user command surface: `/focus-tree`, `/event-chain`, `/tech-tree`, `/scripted-gui`, `/ui-preview` (now `/preview`), `/testing` (now `/playtest queue`), `/server`, `/hermes`, `/work`, `/admin config`, `/admin rollback`, `/search`, `/mechanic`, and tiny role-management commands.
 
 Keep the owner gate centralized and covered by tests whenever adding commands.
 

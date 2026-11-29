@@ -14,21 +14,17 @@ import random
 
 import discord
 
-RULES_CHANNEL_ID = 1395464062367698974
-INTRO_CHANNEL_ID = 1523951448063479930
-WELCOME_CHANNEL_ID = 1395470053574574202
-ISSUES_CHANNEL_ID = 1490285093955309850
-HELP_CENTER_CHANNEL_ID = 1576569379028598914
+from . import server_map
+
+# Channel ids and the help pointers come from server_map, the one source for server text.
+RULES_CHANNEL_ID = server_map.RULES.id
+INTRO_CHANNEL_ID = server_map.INTRODUCTIONS.id
+WELCOME_CHANNEL_ID = server_map.WELCOME.id
+ISSUES_CHANNEL_ID = server_map.ISSUES.id
+HELP_CENTER_CHANNEL_ID = server_map.HELP_CENTER.id
 YOUTUBE_URL = "https://www.youtube.com/@ChaosRedux"
 
-HELP_EPHEMERAL = (
-    "**How to ask me things.**\n\n"
-    f"» Ask in <#{HELP_CENTER_CHANNEL_ID}> — no mention needed there; I answer every question.\n"
-    "» Anywhere else, mention me — `@ChaosX how do I test an event?` — or use `/ask` with your question.\n"
-    "» Ask about events, scenarios, mechanics, testing, the mod, or agentic HOI4 modding and MCP tools.\n"
-    "» I answer in the channel, and you can rate the answer with the thumbs if it helped or missed.\n"
-    "» `/memory` shows what I remember about you, and lets you wipe it."
-)
+HELP_EPHEMERAL = server_map.ask_howto_text()
 
 
 def _personal_line(member: discord.Member, *, known_facts: list[str] | None = None) -> str:
@@ -77,14 +73,7 @@ def build_welcome_dm(
         "own work.",
         "",
         "**What people do here**",
-        f"» Learn the agentic HOI4 modding workflow — how to set up a coding agent on a mod and what it can do. {YOUTUBE_URL}",
-        f"» Ask anything in <#{HELP_CENTER_CHANNEL_ID}> — the tools, the workflow, the mod or the server. ChaosX, the "
-        "server's bot, answers every question there without a mention; screenshots and error text welcome.",
-        "» Share what you are building, or borrow ideas from what others share — the event ideas forum and the "
-        "vibe-coding channels are where that happens.",
-        f"» Something broken? Ask in <#{HELP_CENTER_CHANNEL_ID}> first; confirmed bugs go to GitHub with `/issue` "
-        f"(see <#{ISSUES_CHANNEL_ID}>).",
-        f"» Say who you are in <#{INTRO_CHANNEL_ID}> if you want to be known here.",
+        *server_map.welcome_dm_pointers(YOUTUBE_URL),
         "",
         f"**The only rule that matters up front** — the numbered rules are in <#{RULES_CHANNEL_ID}>, and they are "
         "short: be decent, stay roughly on topic, keep it safe.",
@@ -156,11 +145,11 @@ class WelcomeView(WelcomeViewBase):
         super().__init__(timeout=None)
         self.add_item(
             discord.ui.Button(label="Read the rules", emoji="📕", style=discord.ButtonStyle.link,
-                              url=f"https://discord.com/channels/1395459671598436533/{RULES_CHANNEL_ID}")
+                              url=f"https://discord.com/channels/{server_map.GUILD_ID}/{RULES_CHANNEL_ID}")
         )
         self.add_item(
             discord.ui.Button(label="Introduce yourself", emoji="🙋", style=discord.ButtonStyle.link,
-                              url=f"https://discord.com/channels/1395459671598436533/{INTRO_CHANNEL_ID}")
+                              url=f"https://discord.com/channels/{server_map.GUILD_ID}/{INTRO_CHANNEL_ID}")
         )
         self.add_item(
             discord.ui.Button(label="Watch the devlogs", emoji="▶️", style=discord.ButtonStyle.link, url=YOUTUBE_URL)

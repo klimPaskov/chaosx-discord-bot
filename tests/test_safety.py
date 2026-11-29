@@ -183,7 +183,7 @@ def test_operator_help_explains_when_to_use_admin_commands():
     assert "planning/coding guidance" in help_text
     assert "/admin health" in help_text
     assert "/admin restart" in help_text
-    assert "Use if `/event`, `/scenario`, `/cluster`, `/status`, or `/testing` looks stale" in help_text
+    assert "Use if `/event`, `/scenario`, `/cluster`, `/status`, or `/playtest queue` looks stale" in help_text
     assert "/admin ask request:<text>" in help_text
     assert "analyze recent channel/user messages" in help_text
     assert "recent owner/admin requests in this same channel/thread" in help_text
@@ -475,7 +475,8 @@ def test_community_help_uses_search_and_root_feedback_commands():
     assert "uses AI to review a report form" in help_text
     assert "It shows your remaining asks" not in help_text
     assert "e.g." not in help_text
-    assert "/testing`" in help_text
+    assert "/playtest queue`" in help_text
+    assert "/testing`" not in help_text
     assert "kind" not in help_text
     # A submission limit is deliberately user-facing (it explains the /ideas queue); what must
     # never leak is the per-user ask limit or moderation internals.
@@ -487,7 +488,6 @@ def test_community_help_uses_search_and_root_feedback_commands():
     assert "private **preview**" in help_text
     assert "world-end link and evolution stages" in help_text
     assert "Playtest notes" in help_text
-    assert "/playtest queue" not in help_text
     assert "Add `event_id` if the note is about one event" in help_text
     assert "/work suggestion" not in help_text
     assert "/issue" in help_text
