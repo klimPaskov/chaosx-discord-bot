@@ -375,10 +375,10 @@ SKILL_ROLES = {
 }
 
 INTEREST_ROLES = {
-    "Interest · Events": (
-        "Events and scenarios are your thing, so the event ideas forum is the place to be — one idea per thread, "
-        "with the country and the trigger.",
-        "Interested in events and scenarios",
+    "Interest · Mods": (
+        "The mods are your thing — Chaos Redux, ZIN and Hoops McCann's other mods. The community channels are for "
+        "playing and talking about them, and Chaos Redux event ideas go in the event ideas forum, one per thread.",
+        "Interested in the mods (Chaos Redux, ZIN and others)",
     ),
     "Interest · Testing": (
         "Testing and bug reports, which is the most useful thing anyone can do here. Reproduce it twice, grab the "
@@ -394,6 +394,11 @@ INTEREST_ROLES = {
         "Lore and worldbuilding, so the lore channel and the introduction thread are yours. The map is not "
         "finished and the arguments about it are ongoing.",
         "Interested in lore and worldbuilding",
+    ),
+    "Interest · Modding jams": (
+        "Modding jams — build a mod or finish a challenge with the tools, for cash prizes. There is no active jam "
+        "yet; it will be announced in the jam announcements channel.",
+        "Interested in modding jams",
     ),
 }
 

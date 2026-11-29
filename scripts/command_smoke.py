@@ -229,20 +229,23 @@ CASES: list[tuple[str, dict, str]] = [
     ("event", {"event": "1"}, "member"),
     ("event", {"event": "Fury"}, "member"),
     ("event", {"event": "999999"}, "member"),
-    ("focus-tree", {"query": "GER"}, "member"),
-    ("event-chain", {"query": "1"}, "member"),
-    ("tech-tree", {"view": C("Overview", "summary"), "target": ""}, "member"),
-    ("scripted-gui", {"query": "chaos"}, "member"),
+    ("preview", {"type": C("Focus tree", "focus"), "query": "GER"}, "member"),
+    ("preview", {"type": C("Event chain", "chain"), "query": "1"}, "member"),
+    ("preview", {"type": C("Tech tree", "tech"), "query": ""}, "member"),
+    ("preview", {"type": C("Scripted GUI", "gui"), "query": "chaos"}, "member"),
+    ("preview", {"type": C("Interface window", "window"), "query": "topbar"}, "member"),
+    ("docs", {"query": "country_event"}, "member"),
     ("scenario", {"scenario": "1"}, "member"),
     ("cluster", {"cluster": "1"}, "member"),
     ("status", {}, "member"),
     ("tiers", {"scope": None}, "member"),
     ("tiers", {"scope": C("This week", "week")}, "member"),
-    ("testing", {}, "member"),
+    ("playtest queue", {}, "member"),
     ("suggestion", {"suggestion": "Smoke test: let players vote on the next world-end scenario."}, "member"),
     ("ideas", {}, "member"),
     ("event-idea", {}, "member"),
-    ("issue", {"issue_type": C("Bug", "bug")}, "member"),
+    ("issue", {}, "member"),
+    ("issue", {"project": C("HOI4 Mod Setup", "mod-setup"), "issue_type": C("Bug", "bug")}, "member"),
     ("playtest schedule", {"request": "Test Fury next Saturday 8pm for 90 minutes in voice, latest build"}, "owner"),
     ("playtest report", {"observation": "Smoke test observation, ignore.", "event_id": "1"}, "member"),
     ("playtest summary", {"limit": 3}, "member"),
@@ -302,6 +305,7 @@ async def run_case(bot, guild, users, channel_id, name, kwargs, persona, timeout
     if command is None:
         return {"case": name, "status": "FAIL", "error": "command not in tree"}
     interaction = FakeInteraction(bot, guild, users[persona], channel_id, command)
+    before = set(asyncio.all_tasks())  # long-lived bot loops are not part of this case
     started = time.monotonic()
     error = ""
     try:
@@ -310,11 +314,16 @@ async def run_case(bot, guild, users, channel_id, name, kwargs, persona, timeout
         error = f"timeout after {timeout}s"
     except Exception as exc:  # noqa: BLE001
         error = f"{type(exc).__name__}: {exc}\n" + "".join(traceback.format_exc().splitlines(True)[-6:])
-    # let fire-and-forget tasks (visual attachments, answer panels) finish
-    pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
+    reply_elapsed = time.monotonic() - started
+    # let fire-and-forget tasks this case started (visual attachments, answer panels) finish
+    pending = [t for t in asyncio.all_tasks() - before if t is not asyncio.current_task() and not t.done()]
     if pending:
-        await asyncio.wait(pending, timeout=min(240, timeout))
+        await asyncio.wait(pending, timeout=min(480, timeout))
     elapsed = time.monotonic() - started
+    error = error or ""
+    still = [t for t in pending if not t.done()]
+    if still:
+        interaction.sink.append({"kind": "note", "content": f"{len(still)} follow-up task(s) still running"})
     text = _first_text(interaction.sink)
     status = "PASS"
     if error:

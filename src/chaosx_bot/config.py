@@ -435,8 +435,11 @@ class Settings(BaseSettings):
     access_reaction_member_role_id: Optional[int] = Field(default=1526507892310675539, description="Role granted for Chaos Redux community access")
     access_reaction_modder_role_id: Optional[int] = Field(default=1526507893837529138, description="Role granted for mod-development access")
     jam_role_id: int = Field(
-        default=1576588364658909274,
-        description="'Interest · Modding jams': shows the modding jam category; every member gets it by default (0 = off)",
+        default=0,
+        description=(
+            "Grant 'Interest · Modding jams' to new members on join. Off (0): members who joined before 2026-11-29 "
+            "got it once; new members opt in through onboarding or Channels & Roles (Hoops 2026-11-29)."
+        ),
     )
     default_access_roles_enabled: bool = Field(
         default=True,
