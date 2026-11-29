@@ -64,13 +64,13 @@ def test_modding_jam_is_its_own_section_after_vibe_coding():
     titles = [section.title for section in server_map.GUIDE_SECTIONS]
     assert titles.index("Modding jam") == titles.index("Vibe-coding") + 1
     jam = next(s for s in server_map.GUIDE_SECTIONS if s.title == "Modding jam")
-    assert jam.category_id == 1576588368249233408 and jam.role_id is None
+    assert jam.category_id == 1576588368249233408 and jam.role_id == 1576588364658909274
     assert {c.id for c in jam.channels} == {
         1576588369302126693, 1576583812031193298, 1576588371902595283,
         1576588373093777408, 1576588374523773100, 1576588376063348808,
     }
     guide = server_map.render_server_guide()
-    assert "**<#1576588368249233408>** — open to everyone; nothing is running yet, the first jam will be announced there." in guide
+    assert "**<#1576588368249233408>** — tick or untick **Modding jams** in Channels & Roles to show or hide it." in guide
     vibe = next(s for s in server_map.GUIDE_SECTIONS if s.title == "Vibe-coding")
     assert server_map.JAM_INFO not in vibe.channels
 

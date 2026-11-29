@@ -83,9 +83,8 @@ HELP_CENTER = Channel(
 VIBE_CODING = Channel(1507115022537461861, "💻┃vibe-coding-general", "Vibe-coding and development discussion.")
 SKILLS_FORUM = Channel(1564173204858085480, "🧙‍♂️┃skills-tools-workflows", "Skills, tools and workflows forum.", "forum")
 MODDING_IDEAS = Channel(1524417325988577352, "💩┃modding-ideas-challenges", "Modding ideas and challenges.", "forum")
-# Modding jam: open to everyone and in onboarding's default channels (Hoops, 2026-11-29). It was role-gated
-# first, but Discord hides opt-in channels from onboarded members, so current members could not see it. The
-# "Interest · Modding jams" role stays as an interest marker.
+# Modding jam: a role-gated category (Hoops, 2026-11-29). Everyone in the server on 2026-11-29 got the
+# "Interest · Modding jams" role once; new members opt in (onboarding or Channels & Roles → "Modding jams").
 JAM_ANNOUNCEMENTS = Channel(
     1576588369302126693, "📣┃jam-announcements", "Jam news: start dates, themes, deadlines and winners.",
     "announcement", in_guide=False,
@@ -124,7 +123,8 @@ GUIDE_SECTIONS: tuple[Section, ...] = (
         CATEGORY_MODDING_JAM,
         "Modding jam",
         (JAM_ANNOUNCEMENTS, JAM_INFO, JAM_DISCUSSION, JAM_IDEAS, JAM_GITHUB, JAM_SUBMISSIONS),
-        note="open to everyone; nothing is running yet, the first jam will be announced there.",
+        note="tick or untick **Modding jams** in Channels & Roles to show or hide it.",
+        role_id=JAM_ROLE_ID,
     ),
     Section(CATEGORY_MULTIPLAYER, "Multiplayer", (VOICE_GENERAL, VOICE_SECOND, MULTIPLAYER)),
     Section(CATEGORY_MISC, "Miscellaneous", (VOICE_CHAOSX, BOT_SPAM, OFF_TOPIC)),
@@ -297,7 +297,7 @@ def welcome_dm_pointers(youtube_url: str) -> list[str]:
         f"» Ask anything in {hc} — the tools, the workflow, the mod or the server. ChaosX, the "
         "server's bot, answers every question there without a mention; screenshots and error text welcome.",
         "» Share what you are building, or borrow ideas from what others share — the event ideas forum and the "
-        "vibe-coding channels are where that happens. Modding jams will be announced in the Modding jam channels.",
+        "vibe-coding channels are where that happens. Want the modding jams? Pick **Modding jams** in Channels & Roles.",
         f"» Something broken? Ask in {hc} first; confirmed bugs go to GitHub with `/issue` "
         f"(see {mention(ISSUES)}).",
         f"» Say who you are in {mention(INTRODUCTIONS)} if you want to be known here. Every channel is listed in "
