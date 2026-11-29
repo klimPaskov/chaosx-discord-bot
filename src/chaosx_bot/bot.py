@@ -328,6 +328,8 @@ from .routine_posts import (
     preferred_revision,
     DEV_DIGEST,
     DIGEST_WINDOW_DAYS,
+    FEEDBACK_GAPS,
+    ISSUE_FOLLOWUP,
     RELEASE_POSTS,
     ROUTINE_POSTS,
     SERVER_INTEL,
@@ -379,6 +381,7 @@ from . import welcome
 from . import help_center
 from . import projects
 from . import auto_issues
+from . import feedback_loop
 from .answer_panel import build_answer_panel, suggest_actions
 from .grounding import citations, is_ungrounded_refusal, unverified_citations
 from .live_facts import set_capability_summary
@@ -1959,6 +1962,21 @@ async def submit_validated_issue(
     )
     ok, result = await create_github_issue(repo, title=issue_title, body=body)
     await bot.store.audit(actor_id=actor_id, guild_id=guild_id, channel_id=channel_id, command="issue", summary=issue_title)
+    if ok:
+        # Remembered so the reporter can be told once it is fixed (routine_issue_followup).
+        try:
+            await asyncio.to_thread(
+                feedback_loop.record_issue,
+                bot.settings.db_path,
+                url_text=result,
+                title=issue_title,
+                project_key=project.key,
+                reporter_id=actor_id,
+                channel_id=channel_id,
+                source="manual",
+            )
+        except Exception as exc:
+            print(f"[issues] could not record filed issue: {type(exc).__name__}: {exc}", flush=True)
     await bot._award_contribution(
         user_id=actor_id, kind="bug_report", ref=f"issue:{issue_title}", guild_id=guild_id, channel_id=channel_id
     )
@@ -2915,9 +2933,18 @@ class ChaosXBot(discord.Client):
         print("[panel] dynamic items registered — cxfb:* buttons route to the panel handler", flush=True)
         self.add_dynamic_items(ModerationQuickAction)
         print("[guard] dynamic items registered — cxmod:* quick actions on moderator notices", flush=True)
+        self.add_dynamic_items(PlaybookDraftAction)
+        print("[playbook] dynamic items registered — cxpb:* approve/edit/discard on playbook drafts", flush=True)
         self.loop.create_task(self._watch_loop_lag())
         self._install_stall_watchdog()
         await self.store.init()
+        # Feedback loop tables (written feedback, playbook drafts, issues filed from Discord), and the
+        # approved owner-taught entries join the help-center playbook.
+        try:
+            await asyncio.to_thread(feedback_loop.ensure_schema, self.settings.db_path)
+            help_center.configure_learned_playbook(self.settings.db_path)
+        except Exception as exc:  # never block startup over the feedback tables
+            print(f"[feedback] schema setup failed: {type(exc).__name__}: {exc}", flush=True)
         # /admin model persists a switch, so re-apply it here: the choice must outlive a restart.
         from . import model_switch
 
@@ -3010,6 +3037,11 @@ class ChaosXBot(discord.Client):
                 ["routine_release_posts", "routine_tool_releases"],
                 str(routine_release_channel),
             )
+        if self.settings.moderator_channel_id:
+            await self.store.set_automation_destination(
+                [FEEDBACK_GAPS.name], str(self.settings.moderator_channel_id)
+            )
+        await self.store.set_automation_destination([ISSUE_FOLLOWUP.name], "reporter DMs")
         await self.webhook_server.start()
         await self.update_application_description()
         register_commands(self)
@@ -3300,6 +3332,8 @@ class ChaosXBot(discord.Client):
                 weekday=self.settings.intel_digest_weekday,
                 hour_utc=self.settings.intel_digest_hour_utc,
             ),
+            FEEDBACK_GAPS,
+            ISSUE_FOLLOWUP,
         ]
 
     def _reserved_channel_reason(self, channel_id: int | None) -> str | None:
@@ -3323,6 +3357,10 @@ class ChaosXBot(discord.Client):
         if spec.name == SERVER_INTEL.name:
             # Not a public destination: where the intel DM falls back to in a DM-blocked guild.
             return self.settings.automation_reminder_channel_id
+        if spec.name == FEEDBACK_GAPS.name:
+            return self.settings.moderator_channel_id or None
+        if spec.name == ISSUE_FOLLOWUP.name:
+            return None  # DMs to the reporter only; never a channel
         return self.settings.routine_posts_channel_id
 
     async def _run_playtest_automation(self) -> list[str]:
@@ -5327,6 +5365,12 @@ class ChaosXBot(discord.Client):
                 )
                 continue
             state = states.get(spec.name) or {}
+            if spec.name == FEEDBACK_GAPS.name:
+                results.append(await self._post_feedback_gaps(spec, preview=preview))
+                continue
+            if spec.name == ISSUE_FOLLOWUP.name:
+                results.append(await self._run_issue_followup(spec, preview=preview))
+                continue
             if spec.kind == "weekly":
                 if spec.name == SERVER_INTEL.name:
                     results.append(await self._post_server_intel(spec, preview=preview))
@@ -5337,6 +5381,98 @@ class ChaosXBot(discord.Client):
             else:
                 results.append(await self._post_release_if_changed(spec, state=state, preview=preview))
         return results
+
+    def _help_channel_ids(self) -> list[int]:
+        ids = [
+            int(getattr(self.settings, "help_center_channel_id", 0) or 0),
+            int(getattr(self.settings, "issues_channel_id", 0) or 0),
+        ]
+        return [cid for cid in ids if cid] or list(feedback_loop.DEFAULT_HELP_CHANNEL_IDS)
+
+    def _learning_channel_ids(self) -> list[int]:
+        """#help-center and #vibe-coding-general: where Hoops' answers become playbook drafts."""
+        ids = {int(getattr(self.settings, "help_center_channel_id", 0) or 0)}
+        ids.update(feedback_loop.DEFAULT_LEARNING_CHANNEL_IDS)
+        ids.discard(0)
+        return sorted(ids)
+
+    async def _post_feedback_gaps(self, spec: RoutinePostSpec, *, preview: bool) -> RoutinePostResult:
+        """Weekly help center gaps note for the moderators; silent when the week brought nothing new."""
+        since = (utcnow() - timedelta(days=7)).isoformat(timespec="seconds")
+        db_path = self.settings.db_path
+        owner_id = int(self.settings.owner_id or 0)
+        help_ids = self._help_channel_ids()
+
+        def _collect() -> dict[str, Any]:
+            conn = sqlite3.connect(str(db_path), timeout=30)
+            try:
+                conn.execute("PRAGMA busy_timeout = 30000")
+                return feedback_loop.collect_gaps(conn, since_iso=since, owner_id=owner_id, help_channel_ids=help_ids)
+            finally:
+                conn.close()
+
+        try:
+            facts = await asyncio.to_thread(_collect)
+        except Exception as exc:
+            return RoutinePostResult(name=spec.name, action="error", detail=f"collect failed: {type(exc).__name__}: {exc}")
+        text = feedback_loop.gaps_post_text(facts)
+        if not text:
+            if not preview:
+                # Nothing new: count the week as done so the tick does not re-check it every ten minutes.
+                await self.store.record_routine_post(
+                    spec.name,
+                    period_key=weekly_period_key(utcnow()),
+                    checked_at=utcnow().isoformat(),
+                    status="quiet",
+                    detail="nothing new this week",
+                )
+            return RoutinePostResult(name=spec.name, action="skipped", detail="nothing new this week")
+        text = self._scrub_never_mention(sanitize_post(text))
+        result = await self._deliver_routine_post(spec, text=text, preview=preview)
+        if preview:
+            return result
+        await self._record_weekly_routine_post(spec, result)
+        return result
+
+    async def _dm_member(self, user_id: int, text: str) -> str:
+        """``sent`` | ``closed`` (DMs off or user gone; never retried) | ``error`` (transient)."""
+        try:
+            user = self.get_user(int(user_id)) or await self.fetch_user(int(user_id))
+        except discord.NotFound:
+            return "closed"
+        except (discord.Forbidden, discord.HTTPException):
+            return "error"
+        try:
+            await user.send(text, allowed_mentions=safe_allowed_mentions())
+            return "sent"
+        except discord.Forbidden:
+            return "closed"
+        except discord.HTTPException:
+            return "error"
+
+    async def _run_issue_followup(self, spec: RoutinePostSpec, *, preview: bool) -> RoutinePostResult:
+        """Tell reporters once when an issue they filed from Discord is closed as completed (DM only)."""
+        db_path = self.settings.db_path
+        if preview:
+            waiting = await asyncio.to_thread(feedback_loop.issues_to_check, db_path)
+            return RoutinePostResult(
+                name=spec.name, action="skipped", detail=f"preview: {len(waiting)} tracked issue(s) not yet fixed"
+            )
+        summary = await feedback_loop.run_issue_followup(
+            db_path, fetch_state=feedback_loop.github_issue_state, send_dm=self._dm_member
+        )
+        now = utcnow().isoformat()
+        await self.store.record_routine_post(spec.name, checked_at=now, status="checked", detail=summary.detail())
+        if summary.dm_sent or summary.dm_closed or summary.fixed:
+            await self.store.audit(
+                actor_id=int(self.settings.owner_id or 0),
+                guild_id=self.settings.allowed_guild_id,
+                channel_id=None,
+                command=f"automation {spec.name}",
+                summary=summary.detail(),
+            )
+        action = "notified" if summary.dm_sent else "unchanged"
+        return RoutinePostResult(name=spec.name, action=action, detail=summary.detail())
 
     async def _post_tool_releases_if_changed(
         self, spec: RoutinePostSpec, *, state: dict[str, Any], preview: bool
@@ -6117,9 +6253,45 @@ class ChaosXBot(discord.Client):
             )
             if verdict:
                 await self._record_troll_case(message, verdict)
+            # Silent observers for the feedback loop: never reply, never block the answer path.
+            self._observe_feedback_loop(message)
         if await handle_message_ask(self, message):
             return
         await handle_auto_scan(self, message)
+
+    def _observe_feedback_loop(self, message: discord.Message) -> None:
+        """Spot written feedback to the bot (A) and Hoops answering members in the help channels (C).
+
+        Both run as background tasks and are silent: nothing is ever posted where the member can see it.
+        """
+        try:
+            if self.user is None or message.guild is None or getattr(message, "webhook_id", None):
+                return
+            bot_id = self.user.id
+            mentioned = any(getattr(user, "id", 0) == bot_id for user in (getattr(message, "mentions", None) or []))
+            parent_id = referenced_message_id(message)
+            replies_to_bot = reply_resolved_to_bot(message, bot_id)
+            name_addressed = bool(BOT_TOPIC_RE.search(message.content or ""))
+            if mentioned or replies_to_bot or name_addressed or parent_id:
+                asyncio.create_task(
+                    capture_written_feedback(
+                        self,
+                        message,
+                        mentioned=mentioned,
+                        replies_to_bot=replies_to_bot,
+                        name_addressed=name_addressed,
+                        parent_id=parent_id,
+                    )
+                )
+            if (
+                message.author.id == self.settings.owner_id
+                and not mentioned
+                and not replies_to_bot
+                and feedback_loop.is_learning_channel(message.channel, self._learning_channel_ids())
+            ):
+                asyncio.create_task(learn_from_owner_answer(self, message))
+        except Exception as exc:  # an observer must never break message handling
+            print(f"[feedback] observer failed: {type(exc).__name__}: {exc}", flush=True)
 
     async def _record_troll_case(self, message: discord.Message, verdict: chat_gate.TrollVerdict) -> None:
         """Write a moderation case once per cooldown, so the pattern is visible in #moderator-only."""
@@ -8467,6 +8639,17 @@ async def maybe_file_auto_issue(bot: ChaosXBot, message: discord.Message, *, con
     data = auto_issues.parse_triage(result.stdout or "")
     ok, reason = auto_issues.should_file(data)
     print(f"[auto-issue] triage for {author_id}: file={ok} ({reason})", flush=True)
+    # Every decision is kept, so a maintainer can see why something was (not) filed (feedback_report.py).
+    await bot.store.audit(
+        actor_id=author_id,
+        guild_id=getattr(message.guild, "id", None),
+        channel_id=getattr(message.channel, "id", None),
+        command="auto issue triage",
+        summary=(
+            f"file={ok} ({reason}); project={str((data or {}).get('project') or '-')}; "
+            f"title={str((data or {}).get('title') or '-')[:120]}; ask={conversation[:160]!r}"
+        ),
+    )
     if not ok or data is None:
         return
     project = projects.get(str(data.get("project")))
@@ -8484,6 +8667,13 @@ async def maybe_file_auto_issue(bot: ChaosXBot, message: discord.Message, *, con
     if likely:
         top = max(likely, key=lambda c: c.score)
         print(f"[auto-issue] already tracked as {repo}#{top.number} ({top.score:.2f})", flush=True)
+        await bot.store.audit(
+            actor_id=author_id,
+            guild_id=getattr(message.guild, "id", None),
+            channel_id=getattr(message.channel, "id", None),
+            command="auto issue duplicate",
+            summary=f"{project.key}: {title} -> {repo}#{top.number} ({top.score:.2f})",
+        )
         try:
             await message.channel.send(
                 f"This looks like a known problem, already tracked for **{project.name}**: <{top.url}>",
@@ -8505,6 +8695,19 @@ async def maybe_file_auto_issue(bot: ChaosXBot, message: discord.Message, *, con
         return
     bot.auto_issue_limiter.note(author_id)
     print(f"[auto-issue] filed {url} for {author_id}", flush=True)
+    try:
+        await asyncio.to_thread(
+            feedback_loop.record_issue,
+            bot.settings.db_path,
+            url_text=url,
+            title=title,
+            project_key=project.key,
+            reporter_id=author_id,
+            channel_id=getattr(message.channel, "id", None),
+            source="auto",
+        )
+    except Exception as exc:
+        print(f"[auto-issue] could not record filed issue: {type(exc).__name__}: {exc}", flush=True)
     try:
         await bot.store.audit(
             actor_id=author_id, guild_id=getattr(message.guild, "id", None), channel_id=message.channel.id,
@@ -8529,6 +8732,371 @@ async def maybe_file_auto_issue(bot: ChaosXBot, message: discord.Message, *, con
             )
     except Exception:
         pass
+
+
+# --- feedback loop: written feedback (A) and owner-taught playbook entries (C) -----------------------------------
+
+FEEDBACK_MODEL_CHECKS_PER_HOUR = 30
+_feedback_model_checks: list[float] = []
+
+
+async def _cheap_completion(bot: ChaosXBot, *, system: str, user: str, timeout_seconds: float = 45.0) -> str:
+    """One small direct completion for a background classifier. Empty on any failure — no Hermes fallback."""
+    async def _run() -> str:
+        chunks: list[str] = []
+        async for _reasoning, content in direct_chat_completion_stream(
+            system=system,
+            user=user,
+            model=bot.settings.ask_model,
+            provider=(getattr(bot.settings, "ask_provider", "") or "deepseek"),
+            reasoning_effort="low",
+            images=[],
+            on_usage=lambda usage: _get_cost_tracker(bot.settings).record(
+                model=bot.settings.ask_model, usage=usage, pricing=bot.settings.model_pricing
+            ),
+        ):
+            if content:
+                chunks.append(content)
+        return "".join(chunks).strip()
+
+    try:
+        return await asyncio.wait_for(_run(), timeout=timeout_seconds)
+    except Exception as exc:  # noqa: BLE001 - a background classifier just gives up
+        print(f"[feedback] model call failed: {type(exc).__name__}: {exc}", flush=True)
+        return ""
+
+
+def _feedback_model_check_allowed(now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    _feedback_model_checks[:] = [t for t in _feedback_model_checks if now - t < 3600]
+    if len(_feedback_model_checks) >= FEEDBACK_MODEL_CHECKS_PER_HOUR:
+        return False
+    _feedback_model_checks.append(now)
+    return True
+
+
+async def capture_written_feedback(
+    bot: ChaosXBot,
+    message: discord.Message,
+    *,
+    mentioned: bool,
+    replies_to_bot: bool,
+    name_addressed: bool,
+    parent_id: int | None,
+) -> None:
+    """Store written feedback addressed to the bot in ``bot_feedback``. Silent: nothing is ever replied."""
+    try:
+        if bot.user is None:
+            return
+        text = message.content or ""
+        is_owner = message.author.id == bot.settings.owner_id
+        detection = feedback_loop.detect_feedback(text, addressed=True, is_owner=is_owner)
+        if detection is None:
+            return  # cheap heuristics first: most messages stop here without any lookup
+        db_path = bot.settings.db_path
+        bot_answer = ""
+        if parent_id:
+            _question, stored_answer = await asyncio.to_thread(engagement.stored_turn, db_path, parent_id)
+            if stored_answer:
+                replies_to_bot = True
+                bot_answer = stored_answer
+            else:
+                resolved = getattr(getattr(message, "reference", None), "resolved", None)
+                if getattr(resolved, "author", None) is None:  # not cached (or a deleted message)
+                    try:
+                        resolved = await message.channel.fetch_message(parent_id)
+                    except Exception:
+                        resolved = None
+                if resolved is not None and getattr(resolved.author, "id", 0) == bot.user.id:
+                    replies_to_bot = True
+                    bot_answer = resolved.content or ""
+        if not (mentioned or replies_to_bot or name_addressed):
+            return  # a reply to another member is their conversation, not feedback to the bot
+        kind = detection.kind
+        confidence = detection.confidence
+        if detection.ambiguous:
+            if not _feedback_model_check_allowed():
+                return
+            verdict = await _cheap_completion(
+                bot,
+                system=feedback_loop.MODEL_CHECK_SYSTEM,
+                user=feedback_loop.model_check_prompt(text, bot_answer=bot_answer),
+            )
+            is_feedback, model_kind = feedback_loop.parse_model_check(verdict)
+            if not is_feedback:
+                return
+            kind, confidence = model_kind, 0.7
+        row_id = await asyncio.to_thread(
+            feedback_loop.record_written_feedback,
+            db_path,
+            user_id=message.author.id,
+            kind=kind,
+            text=text,
+            channel_id=getattr(message.channel, "id", None),
+            message_id=message.id,
+            parent_bot_message_id=parent_id if replies_to_bot else None,
+            bot_answer_excerpt=bot_answer,
+            from_owner=is_owner,
+            confidence=confidence,
+            source="live-model" if detection.ambiguous else "live",
+        )
+        if row_id:
+            print(f"[feedback] stored written {kind} #{row_id} from {message.author.id}", flush=True)
+    except Exception as exc:
+        print(f"[feedback] capture failed: {type(exc).__name__}: {exc}", flush=True)
+
+
+async def _draft_playbook_entry(bot: ChaosXBot, *, question: str, answer: str) -> dict[str, Any]:
+    raw = await _cheap_completion(
+        bot,
+        system=feedback_loop.DRAFT_SYSTEM,
+        user=feedback_loop.draft_prompt(question=question, answer=answer),
+        timeout_seconds=90.0,
+    )
+    parsed = feedback_loop.parse_draft(raw) if raw else None
+    return parsed or feedback_loop.fallback_draft(question=question, answer=answer)
+
+
+async def _find_answered_question(bot: ChaosXBot, message: discord.Message) -> discord.Message | None:
+    """The member question Hoops is answering: the message he replied to, or the member line right above."""
+    owner_id = bot.settings.owner_id
+    parent_id = referenced_message_id(message)
+    if parent_id:
+        resolved = getattr(getattr(message, "reference", None), "resolved", None)
+        if getattr(resolved, "author", None) is None:  # not cached (or a deleted message)
+            try:
+                resolved = await message.channel.fetch_message(parent_id)
+            except Exception:
+                return None
+        author = getattr(resolved, "author", None)
+        if author is None or getattr(author, "bot", False) or author.id == owner_id:
+            return None
+        if not feedback_loop.looks_like_question(resolved.content or "", has_attachments=bool(resolved.attachments)):
+            return None
+        return resolved
+    try:
+        async for prior in message.channel.history(limit=10, before=message):
+            age = (message.created_at - prior.created_at).total_seconds()
+            if age > feedback_loop.OWNER_ANSWER_WINDOW_SECONDS:
+                return None
+            if getattr(prior.author, "bot", False) or prior.author.id == owner_id:
+                continue  # the bot's answer or Hoops' own earlier lines sit between question and answer
+            if feedback_loop.looks_like_question(prior.content or "", has_attachments=bool(prior.attachments)):
+                return prior
+            return None  # the latest member line is not a question: Hoops is chatting, not answering
+    except Exception as exc:
+        print(f"[playbook] history lookup failed: {type(exc).__name__}: {exc}", flush=True)
+    return None
+
+
+async def learn_from_owner_answer(bot: ChaosXBot, message: discord.Message) -> None:
+    """Hoops answered a member in a help channel: draft a playbook entry for the moderators to approve."""
+    try:
+        text = (message.content or "").strip()
+        if not feedback_loop.owner_answer_is_substantive(text):
+            return
+        if text.endswith("?") and len(text.split()) < 15:
+            return  # asking the member back, not answering
+        question = await _find_answered_question(bot, message)
+        if question is None:
+            return
+        db_path = bot.settings.db_path
+        if await asyncio.to_thread(feedback_loop.draft_has_answer_message, db_path, message.id):
+            return
+        question_text = help_center.batch_request([question])
+        existing = await asyncio.to_thread(feedback_loop.pending_draft_for_question, db_path, question.id)
+        answer_text = f"{existing['answer_text']}\n{text}" if existing else text
+        draft = await _draft_playbook_entry(bot, question=question_text, answer=answer_text)
+        if draft.get("skip"):
+            print(f"[playbook] owner reply {message.id} skipped by the drafter", flush=True)
+            return
+        mod_channel_id = int(bot.settings.moderator_channel_id or 0)
+        if existing:
+            await asyncio.to_thread(
+                feedback_loop.extend_draft,
+                db_path,
+                int(existing["id"]),
+                answer_message_id=message.id,
+                answer_text=answer_text,
+                pattern=draft["pattern"],
+                entry_answer=draft["answer"],
+            )
+            refreshed = await asyncio.to_thread(feedback_loop.get_draft, db_path, int(existing["id"]))
+            if refreshed and refreshed.get("mod_message_id") and refreshed.get("mod_channel_id"):
+                try:
+                    channel = bot.get_channel(int(refreshed["mod_channel_id"])) or await bot.fetch_channel(
+                        int(refreshed["mod_channel_id"])
+                    )
+                    await channel.get_partial_message(int(refreshed["mod_message_id"])).edit(
+                        content=feedback_loop.draft_message_text(refreshed),
+                        view=playbook_draft_view(int(refreshed["id"])),
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
+                except Exception as exc:
+                    print(f"[playbook] draft message refresh failed: {type(exc).__name__}: {exc}", flush=True)
+            return
+        draft_id = await asyncio.to_thread(
+            feedback_loop.save_draft,
+            db_path,
+            channel_id=getattr(message.channel, "id", 0),
+            question_message_id=question.id,
+            question_author_id=question.author.id,
+            question_text=question_text,
+            answer_message_id=message.id,
+            answer_text=answer_text,
+            pattern=draft["pattern"],
+            entry_answer=draft["answer"],
+            jump_url=getattr(question, "jump_url", "") or "",
+        )
+        saved = await asyncio.to_thread(feedback_loop.get_draft, db_path, draft_id)
+        if not mod_channel_id or saved is None:
+            return
+        channel = bot.get_channel(mod_channel_id) or await bot.fetch_channel(mod_channel_id)
+        sent = await channel.send(
+            feedback_loop.draft_message_text(saved),
+            view=playbook_draft_view(draft_id),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        await asyncio.to_thread(
+            feedback_loop.set_draft_mod_message, db_path, draft_id, channel_id=mod_channel_id, message_id=sent.id
+        )
+        print(f"[playbook] draft #{draft_id} posted for approval", flush=True)
+    except Exception as exc:
+        print(f"[playbook] learning from owner answer failed: {type(exc).__name__}: {exc}", flush=True)
+
+
+def playbook_draft_allowed(interaction: discord.Interaction, owner_id: int) -> bool:
+    if interaction.user.id == owner_id:
+        return True
+    perms = getattr(interaction.user, "guild_permissions", None)
+    return bool(perms and (perms.manage_guild or perms.manage_messages or perms.administrator))
+
+
+PLAYBOOK_ACTIONS: dict[str, tuple[str, discord.ButtonStyle]] = {
+    "approve": ("Approve", discord.ButtonStyle.success),
+    "edit": ("Edit", discord.ButtonStyle.primary),
+    "discard": ("Discard", discord.ButtonStyle.secondary),
+}
+
+
+class PlaybookDraftAction(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"cxpb:(?P<act>approve|edit|discard):(?P<id>\d+)",
+):
+    """Approve / Edit / Discard on a playbook draft in #moderator-only; survives restarts (DynamicItem)."""
+
+    def __init__(self, act: str, draft_id: int) -> None:
+        label, style = PLAYBOOK_ACTIONS[act]
+        super().__init__(discord.ui.Button(label=label, style=style, custom_id=f"cxpb:{act}:{int(draft_id)}"))
+        self.act = act
+        self.draft_id = int(draft_id)
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match, /):  # noqa: D401 - discord.py signature
+        return cls(match["act"], int(match["id"]))
+
+    async def callback(self, interaction: discord.Interaction) -> None:  # pragma: no cover - Discord only
+        await handle_playbook_draft_action(interaction.client, interaction, act=self.act, draft_id=self.draft_id)
+
+
+def playbook_draft_view(draft_id: int) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    for act in PLAYBOOK_ACTIONS:
+        view.add_item(PlaybookDraftAction(act, draft_id))
+    return view
+
+
+def playbook_decision_note(status: str, actor_name: str) -> str:
+    return f"{'Approved' if status == 'approved' else 'Discarded'} by {actor_name}" + (
+        " — the help center uses it now." if status == "approved" else "."
+    )
+
+
+class PlaybookEditModal(discord.ui.Modal):
+    def __init__(self, bot: ChaosXBot, draft: dict[str, Any]) -> None:
+        super().__init__(title=f"Edit playbook entry #{draft['id']}", timeout=600)
+        self.bot = bot
+        self.draft_id = int(draft["id"])
+        self.pattern = discord.ui.TextInput(
+            label="Question pattern",
+            default=str(draft.get("pattern") or "")[:200],
+            max_length=200,
+            required=True,
+        )
+        self.answer = discord.ui.TextInput(
+            label="Answer",
+            style=discord.TextStyle.paragraph,
+            default=str(draft.get("entry_answer") or "")[:1000],
+            max_length=1000,
+            required=True,
+        )
+        self.add_item(self.pattern)
+        self.add_item(self.answer)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:  # pragma: no cover - Discord only
+        decided = await asyncio.to_thread(
+            feedback_loop.decide_draft,
+            self.bot.settings.db_path,
+            self.draft_id,
+            status="approved",
+            decided_by=interaction.user.id,
+            pattern=str(self.pattern.value),
+            entry_answer=str(self.answer.value),
+        )
+        if decided is None:
+            await interaction.response.send_message("That draft was already decided.", ephemeral=True)
+            return
+        content = feedback_loop.draft_message_text(
+            decided, decided_note=playbook_decision_note("approved", interaction.user.display_name) + " (edited)"
+        )
+        try:
+            await interaction.response.edit_message(content=content, view=None, allowed_mentions=discord.AllowedMentions.none())
+        except Exception:
+            await interaction.response.send_message("Saved and approved.", ephemeral=True)
+        await self.bot.store.audit(
+            actor_id=interaction.user.id,
+            guild_id=getattr(interaction.guild, "id", None),
+            channel_id=getattr(interaction.channel, "id", None),
+            command="playbook approve",
+            summary=f"#{self.draft_id} (edited): {decided.get('pattern', '')[:150]}",
+        )
+
+
+async def handle_playbook_draft_action(bot: ChaosXBot, interaction: discord.Interaction, *, act: str, draft_id: int) -> None:
+    if not playbook_draft_allowed(interaction, bot.settings.owner_id):
+        await interaction.response.send_message("Only moderators can decide playbook drafts.", ephemeral=True)
+        return
+    draft = await asyncio.to_thread(feedback_loop.get_draft, bot.settings.db_path, draft_id)
+    if draft is None:
+        await interaction.response.send_message("That draft no longer exists.", ephemeral=True)
+        return
+    if draft["status"] != "pending":
+        await interaction.response.send_message(f"Already {draft['status']}.", ephemeral=True)
+        return
+    if act == "edit":
+        await interaction.response.send_modal(PlaybookEditModal(bot, draft))
+        return
+    status = "approved" if act == "approve" else "discarded"
+    decided = await asyncio.to_thread(
+        feedback_loop.decide_draft, bot.settings.db_path, draft_id, status=status, decided_by=interaction.user.id
+    )
+    if decided is None:
+        await interaction.response.send_message("That draft was already decided.", ephemeral=True)
+        return
+    await interaction.response.edit_message(
+        content=feedback_loop.draft_message_text(
+            decided, decided_note=playbook_decision_note(status, interaction.user.display_name)
+        ),
+        view=None,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+    await bot.store.audit(
+        actor_id=interaction.user.id,
+        guild_id=getattr(interaction.guild, "id", None),
+        channel_id=getattr(interaction.channel, "id", None),
+        command=f"playbook {'approve' if status == 'approved' else 'discard'}",
+        summary=f"#{draft_id}: {str(decided.get('pattern') or '')[:150]}",
+    )
 
 
 async def run_admin_ask_message(bot: ChaosXBot, message: discord.Message, request: str, *, parent_bot_message_id: int | None = None) -> None:
