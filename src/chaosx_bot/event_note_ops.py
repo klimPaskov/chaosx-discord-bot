@@ -377,8 +377,40 @@ def build_admin_event_improvement_prompt(
     note_path: Path,
     existing_note: str,
     vault_path: Path,
+    reference_context: str | None = None,
 ) -> str:
     existing_without_task = strip_your_task(existing_note)
+    prompt = _build_admin_event_improvement_prompt(
+        event_id=event_id, note_path=note_path, existing_without_task=existing_without_task, vault_path=vault_path
+    )
+    if reference_context is None:
+        return prompt
+    # Direct model API (no tools; the host has no Hermes CLI since 2026-11-29): the bot reads the vault, the
+    # catalog and the related repo/vault excerpts itself and inlines them, as /admin event-idea does.
+    crawl = _IMPROVEMENT_CRAWL_RE.search(prompt)
+    if crawl:
+        prompt = prompt.replace(
+            crawl.group(0),
+            "This run has no tools: the reference material at the end of this prompt was read for you from the "
+            "Chaos Redux vault, the mod's event catalog and related repo/vault excerpts. Use it for relevant "
+            "event/system context, overlap, and useful new connections. ",
+            1,
+        )
+    return f"{prompt.rstrip()}\n\n## Reference material\n{reference_context.strip() or '(none could be read)'}\n"
+
+
+_IMPROVEMENT_CRAWL_RE = re.compile(r"Before drafting, inspect the standalone Chaos Redux vault at `[^`]*` and the live repo "
+                                   r"from the current working directory for relevant event/system context, overlap, and "
+                                   r"useful new connections\. ")
+
+
+def _build_admin_event_improvement_prompt(
+    *,
+    event_id: int,
+    note_path: Path,
+    existing_without_task: str,
+    vault_path: Path,
+) -> str:
     return f"""Autonomously improve the existing rough Chaos Redux event note for event ID {event_id}.
 
 The exact existing note is `{note_path.resolve()}`. No separate improvement instruction is supplied: determine the useful improvements from the note and project context. Before drafting, inspect the standalone Chaos Redux vault at `{vault_path.resolve()}` and the live repo from the current working directory for relevant event/system context, overlap, and useful new connections. Read the exact note first, preserve the core useful ideas rather than every sentence, identify thin or unclear sections, and distinguish implemented canon from draft/community material. Improving a bloated note means shortening it: consolidate repetition, remove obvious implications, and keep only connections that materially strengthen the event.

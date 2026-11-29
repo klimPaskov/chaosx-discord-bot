@@ -14071,6 +14071,24 @@ def register_commands(bot: ChaosXBot) -> None:
                 )
                 return
 
+            # The direct model API has no tools, so the bot reads the vault, the catalog and related excerpts itself.
+            catalog_lines = await asyncio.to_thread(_catalog_event_lines, bot.knowledge.db_path)
+            reference = await asyncio.to_thread(
+                event_idea_reference_context,
+                settings.obsidian_vault_path,
+                settings.community_event_specs_folder,
+                catalog_lines=catalog_lines,
+                max_chars=30_000,
+            )
+            title_line = next((line for line in existing_note.splitlines() if line.startswith("# ")), note_path.stem)
+            try:
+                related = await asyncio.to_thread(
+                    bot.knowledge.public_ask_context, title_line.lstrip("# ").strip(), limit=8, include_sources=True
+                )
+            except Exception as exc:  # noqa: BLE001 - related excerpts are a bonus, never a blocker
+                related = f"(related excerpts unavailable: {type(exc).__name__})"
+            if related:
+                reference = f"{reference}\n\n### Related repo and vault excerpts\n{related}"
             result = await run_hermes_command(
                 bot,
                 interaction,
@@ -14079,10 +14097,12 @@ def register_commands(bot: ChaosXBot) -> None:
                     note_path=note_path,
                     existing_note=existing_note,
                     vault_path=settings.obsidian_vault_path,
+                    reference_context=reference,
                 ),
                 command_name="admin event-improvement",
                 public=False,
                 owner_only=True,
+                use_ask_model=True,
                 use_operator_model=True,
                 send_output=False,
             )
