@@ -186,37 +186,12 @@ def batch_request(messages: list[Any]) -> str:
     return "\n".join(lines).strip()
 
 
-_LEARNED_DB_PATH: Path | None = None
-
-
-def configure_learned_playbook(db_path: str | Path | None) -> None:
-    """Point the playbook at the database holding moderator-approved entries from Hoops' answers.
-
-    Approved entries live in the database, not in ``help_center_playbook.md``: the repo is redeployed, so a file
-    written at runtime would be lost (feedback_loop.py drafts them, #moderator-only approves them).
-    """
-    global _LEARNED_DB_PATH
-    _LEARNED_DB_PATH = Path(db_path) if db_path else None
-
-
-def load_playbook(db_path: str | Path | None = None) -> str:
+def load_playbook() -> str:
+    """Hand-written known fixes shipped with the repo (help_center_playbook.md)."""
     try:
-        text = PLAYBOOK_PATH.read_text(encoding="utf-8").strip()
+        return PLAYBOOK_PATH.read_text(encoding="utf-8").strip()
     except OSError:
-        text = ""
-    source = Path(db_path) if db_path else _LEARNED_DB_PATH
-    if source is None:
-        return text
-    try:
-        from .feedback_loop import learned_playbook_text
-
-        learned = learned_playbook_text(source)
-    except Exception as exc:  # the playbook must never break an answer
-        print(f"[help-center] learned playbook unavailable: {type(exc).__name__}: {exc}", flush=True)
-        learned = ""
-    if not learned:
-        return text
-    return f"{text}\n\n{learned}".strip()
+        return ""
 
 
 def support_guide(*, bot_spam_channel_id: int) -> str:

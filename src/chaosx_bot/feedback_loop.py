@@ -1,16 +1,12 @@
 """The feedback and learning loop: written feedback, owner-taught answers, gap reports, issue follow-up.
 
-Four things feed back into the bot (Hoops, 2026-11-29: "improve the bot" should start from what people
+Three things feed back into the bot (Hoops, 2026-11-29: "improve the bot" should start from what people
 actually told it):
 
 * **Written feedback.** A reply to a ChaosX answer saying "that's wrong, X is actually Y", "ChaosX you should
   ...", or the owner saying "don't do that" used to live only in the conversation logs. ``detect_feedback``
   spots it with cheap regex heuristics (an optional small model check settles the ambiguous ones) and
   ``record_written_feedback`` stores it in ``bot_feedback``. Nothing is ever said publicly about it.
-* **The owner teaching the help center.** When Hoops answers a member's question in #help-center or
-  #vibe-coding-general, a playbook entry is drafted (``playbook_drafts``) and offered to the moderators with
-  Approve / Edit / Discard buttons. Approved entries live in the database (the repo is redeployed) and are
-  appended to ``help_center.load_playbook()``.
 * **Weekly gaps.** ``collect_gaps`` + ``gaps_post_text`` summarise 👎 answers, repeated or unanswered
   help-center questions, written corrections, and which README probably lacks the answer.
 * **Closing the loop on issues.** Every GitHub issue filed from Discord is kept in ``discord_issues``; a
@@ -32,11 +28,8 @@ from typing import Any, Awaitable, Callable, Iterable
 
 from . import help_center, projects
 
-# Channels where the owner's answers to members are worth turning into playbook entries.
-DEFAULT_LEARNING_CHANNEL_IDS: tuple[int, ...] = (1576569379028598914, 1507115022537461861)
 # Help-center style channels whose questions feed the gaps report (help center + #issues).
 DEFAULT_HELP_CHANNEL_IDS: tuple[int, ...] = (1576569379028598914, 1490285093955309850)
-OWNER_ANSWER_WINDOW_SECONDS = 30 * 60  # "answers right after" a member's question
 FEEDBACK_KINDS = ("correction", "complaint", "praise", "request")
 
 SCHEMA = """
@@ -58,28 +51,6 @@ CREATE TABLE IF NOT EXISTS bot_feedback (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_feedback_message
     ON bot_feedback(message_id) WHERE message_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_bot_feedback_created ON bot_feedback(created_at);
-
-CREATE TABLE IF NOT EXISTS playbook_drafts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    channel_id TEXT NOT NULL DEFAULT '',
-    question_message_id TEXT NOT NULL DEFAULT '',
-    question_author_id TEXT NOT NULL DEFAULT '',
-    question_text TEXT NOT NULL DEFAULT '',
-    answer_message_ids TEXT NOT NULL DEFAULT '',
-    answer_text TEXT NOT NULL DEFAULT '',
-    pattern TEXT NOT NULL DEFAULT '',
-    entry_answer TEXT NOT NULL DEFAULT '',
-    jump_url TEXT NOT NULL DEFAULT '',
-    mod_channel_id TEXT NOT NULL DEFAULT '',
-    mod_message_id TEXT NOT NULL DEFAULT '',
-    decided_by TEXT NOT NULL DEFAULT '',
-    decided_at TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_playbook_drafts_status ON playbook_drafts(status);
-CREATE INDEX IF NOT EXISTS idx_playbook_drafts_question ON playbook_drafts(question_message_id);
 
 CREATE TABLE IF NOT EXISTS discord_issues (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -569,22 +540,8 @@ def _parse_when(value: str | None) -> datetime | None:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# (C) The owner teaching the help center
+# (C) Question detection (used by the gaps report)
 # ---------------------------------------------------------------------------------------------------------------
-
-
-def is_learning_channel(channel: Any, channel_ids: Iterable[int] = DEFAULT_LEARNING_CHANNEL_IDS) -> bool:
-    return any(help_center.is_help_center(channel, int(cid)) for cid in channel_ids)
-
-
-def owner_answer_is_substantive(text: str) -> bool:
-    """Is the owner's line worth a playbook entry (not "lol", "thanks", an emoji)?"""
-    clean = re.sub(r"<@!?\d+>", " ", text or "").strip()
-    if not clean or help_center._ACK_RE.match(clean) or help_center._LAUGH_RE.match(clean):
-        return False
-    if re.search(r"https?://", clean):
-        return True
-    return len(clean.split()) >= 6
 
 
 def looks_like_question(text: str, *, has_attachments: bool = False) -> bool:
@@ -594,248 +551,6 @@ def looks_like_question(text: str, *, has_attachments: bool = False) -> bool:
     if help_center._ACK_RE.match(clean) or help_center._LAUGH_RE.match(clean):
         return False
     return help_center.classify(clean, has_attachments=has_attachments, in_followup=False) == "help"
-
-
-DRAFT_SYSTEM = (
-    "You maintain the known-answers playbook of a Discord help center for Hoops McCann's HOI4 modding tools and the "
-    "Chaos Redux mod. Turn one exchange into one reusable entry. Keep Hoops' facts, steps, versions, names and links "
-    "exactly; drop greetings, names of the member and chat. Reply with one JSON object and nothing else."
-)
-
-
-def draft_prompt(*, question: str, answer: str) -> str:
-    return (
-        f"Member's question:\n{_one_line(question, 1200)}\n\n"
-        f"Hoops McCann's reply:\n{str(answer or '').strip()[:1500]}\n\n"
-        "Write the entry. If the reply is not an answer that would help another member (banter, a follow-up "
-        "question back, something personal or one-off), set skip to true.\n"
-        'Reply exactly: {"skip": false, "pattern": "<the general question, max 120 chars>", '
-        '"answer": "<the answer, concise, max 400 chars>"}'
-    )
-
-
-def parse_draft(text: str) -> dict[str, Any] | None:
-    match = re.search(r"\{.*\}", text or "", re.S)
-    if not match:
-        return None
-    try:
-        data = json.loads(match.group(0))
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    if data.get("skip"):
-        return {"skip": True}
-    pattern = _one_line(str(data.get("pattern") or ""), 160)
-    answer = str(data.get("answer") or "").strip()[:600]
-    if len(pattern) < 6 or len(answer) < 6:
-        return None
-    return {"skip": False, "pattern": pattern, "answer": answer}
-
-
-def fallback_draft(*, question: str, answer: str) -> dict[str, Any]:
-    """Facts-only draft when the model is unavailable: the question and Hoops' words, trimmed."""
-    return {
-        "skip": False,
-        "pattern": _one_line(re.sub(r"<@!?\d+>", "", question), 120),
-        "answer": str(re.sub(r"<@!?\d+>", "", answer) or "").strip()[:400],
-    }
-
-
-_DRAFT_KEYS = (
-    "id", "created_at", "updated_at", "status", "channel_id", "question_message_id", "question_author_id",
-    "question_text", "answer_message_ids", "answer_text", "pattern", "entry_answer", "jump_url", "mod_channel_id",
-    "mod_message_id", "decided_by", "decided_at",
-)
-
-
-def _draft_row(row: tuple | None) -> dict[str, Any] | None:
-    return dict(zip(_DRAFT_KEYS, row)) if row else None
-
-
-def save_draft(
-    db_path: str | Path,
-    *,
-    channel_id: int | str,
-    question_message_id: int | str,
-    question_author_id: int | str,
-    question_text: str,
-    answer_message_id: int | str,
-    answer_text: str,
-    pattern: str,
-    entry_answer: str,
-    jump_url: str = "",
-) -> int:
-    now = _iso()
-    conn = connect(db_path)
-    try:
-        cursor = conn.execute(
-            """
-            INSERT INTO playbook_drafts (created_at, updated_at, status, channel_id, question_message_id,
-                question_author_id, question_text, answer_message_ids, answer_text, pattern, entry_answer, jump_url)
-            VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                now, now, str(channel_id), str(question_message_id), str(question_author_id), question_text[:2000],
-                str(answer_message_id), answer_text[:3000], pattern[:200], entry_answer[:1000], jump_url[:300],
-            ),
-        )
-        conn.commit()
-        return int(cursor.lastrowid or 0)
-    finally:
-        conn.close()
-
-
-def get_draft(db_path: str | Path, draft_id: int) -> dict[str, Any] | None:
-    conn = connect(db_path)
-    try:
-        return _draft_row(
-            conn.execute(f"SELECT {', '.join(_DRAFT_KEYS)} FROM playbook_drafts WHERE id = ?", (int(draft_id),)).fetchone()
-        )
-    finally:
-        conn.close()
-
-
-def pending_draft_for_question(db_path: str | Path, question_message_id: int | str) -> dict[str, Any] | None:
-    conn = connect(db_path)
-    try:
-        return _draft_row(
-            conn.execute(
-                f"SELECT {', '.join(_DRAFT_KEYS)} FROM playbook_drafts WHERE question_message_id = ? "
-                "AND status = 'pending' ORDER BY id DESC LIMIT 1",
-                (str(question_message_id),),
-            ).fetchone()
-        )
-    finally:
-        conn.close()
-
-
-def draft_has_answer_message(db_path: str | Path, answer_message_id: int | str) -> bool:
-    conn = connect(db_path)
-    try:
-        rows = conn.execute("SELECT answer_message_ids FROM playbook_drafts WHERE answer_message_ids LIKE ?",
-                            (f"%{answer_message_id}%",)).fetchall()
-    finally:
-        conn.close()
-    return any(str(answer_message_id) in str(r[0]).split(",") for r in rows)
-
-
-def extend_draft(
-    db_path: str | Path, draft_id: int, *, answer_message_id: int | str, answer_text: str, pattern: str, entry_answer: str
-) -> None:
-    """The owner answered in several lines: fold the new line into the pending draft."""
-    conn = connect(db_path)
-    try:
-        conn.execute(
-            """
-            UPDATE playbook_drafts SET answer_message_ids = answer_message_ids || ',' || ?, answer_text = ?,
-                pattern = ?, entry_answer = ?, updated_at = ? WHERE id = ? AND status = 'pending'
-            """,
-            (str(answer_message_id), answer_text[:3000], pattern[:200], entry_answer[:1000], _iso(), int(draft_id)),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def set_draft_mod_message(db_path: str | Path, draft_id: int, *, channel_id: int | str, message_id: int | str) -> None:
-    conn = connect(db_path)
-    try:
-        conn.execute(
-            "UPDATE playbook_drafts SET mod_channel_id = ?, mod_message_id = ? WHERE id = ?",
-            (str(channel_id), str(message_id), int(draft_id)),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def decide_draft(
-    db_path: str | Path,
-    draft_id: int,
-    *,
-    status: str,
-    decided_by: int | str,
-    pattern: str | None = None,
-    entry_answer: str | None = None,
-) -> dict[str, Any] | None:
-    """Approve or discard (optionally with edited text). A decided draft cannot be decided again."""
-    if status not in {"approved", "discarded"}:
-        raise ValueError(status)
-    conn = connect(db_path)
-    try:
-        sets = ["status = ?", "decided_by = ?", "decided_at = ?", "updated_at = ?"]
-        params: list[Any] = [status, str(decided_by), _iso(), _iso()]
-        if pattern is not None:
-            sets.append("pattern = ?")
-            params.append(_one_line(pattern, 200))
-        if entry_answer is not None:
-            sets.append("entry_answer = ?")
-            params.append(str(entry_answer).strip()[:1000])
-        cursor = conn.execute(
-            f"UPDATE playbook_drafts SET {', '.join(sets)} WHERE id = ? AND status = 'pending'",
-            (*params, int(draft_id)),
-        )
-        conn.commit()
-        if not cursor.rowcount:
-            return None
-        return _draft_row(
-            conn.execute(f"SELECT {', '.join(_DRAFT_KEYS)} FROM playbook_drafts WHERE id = ?", (int(draft_id),)).fetchone()
-        )
-    finally:
-        conn.close()
-
-
-def approved_entries(db_path: str | Path, *, limit: int = 60) -> list[tuple[str, str]]:
-    path = Path(db_path)
-    if not path.exists():
-        return []
-    try:
-        conn = sqlite3.connect(str(path), timeout=10)
-    except sqlite3.Error:
-        return []
-    try:
-        if not _table_exists(conn, "playbook_drafts"):
-            return []
-        rows = conn.execute(
-            "SELECT pattern, entry_answer FROM playbook_drafts WHERE status = 'approved' "
-            "ORDER BY decided_at DESC, id DESC LIMIT ?",
-            (int(limit),),
-        ).fetchall()
-    except sqlite3.Error:
-        return []
-    finally:
-        conn.close()
-    return [(str(p), str(a)) for p, a in rows if str(p).strip() and str(a).strip()]
-
-
-def learned_playbook_text(db_path: str | Path, *, max_chars: int = 6000) -> str:
-    """Approved entries rendered for the playbook, newest first, inside a character budget."""
-    lines: list[str] = []
-    used = 0
-    for pattern, answer in approved_entries(db_path):
-        flat_answer = re.sub(r"[ \t]*\n[ \t]*", " ", answer.strip())
-        line = f"- **{_one_line(pattern, 160)}** — {flat_answer}"
-        if used + len(line) > max_chars:
-            break
-        lines.append(line)
-        used += len(line) + 1
-    if not lines:
-        return ""
-    return "## Learned from Hoops McCann's answers (approved by the moderators)\n" + "\n".join(lines)
-
-
-def draft_message_text(draft: dict[str, Any], *, decided_note: str = "") -> str:
-    source = f"<#{draft.get('channel_id')}>" if draft.get("channel_id") else "the help channels"
-    jump = f" · [question]({draft['jump_url']})" if draft.get("jump_url") else ""
-    body = (
-        f"**Help center playbook draft #{draft.get('id')}** — from {source}{jump}\n"
-        f"**Q:** {_one_line(str(draft.get('pattern') or ''), 200)}\n"
-        f"**A:** {str(draft.get('entry_answer') or '').strip()[:900]}"
-    )
-    if decided_note:
-        return body + f"\n-# {decided_note}"
-    return body + "\n-# Approve adds it to the help center's known answers. Edit fixes the wording and approves."
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1412,20 +1127,6 @@ def tracked_issues(conn: sqlite3.Connection, *, since_iso: str, limit: int = 30)
     ]
 
 
-def playbook_activity(conn: sqlite3.Connection, *, since_iso: str) -> list[dict[str, Any]]:
-    if not _table_exists(conn, "playbook_drafts"):
-        return []
-    keys = ("id", "status", "pattern", "entry_answer", "created_at", "decided_at")
-    return [
-        dict(zip(keys, row))
-        for row in conn.execute(
-            f"SELECT {', '.join(keys)} FROM playbook_drafts WHERE created_at >= ? OR status = 'pending' "
-            "ORDER BY id DESC LIMIT 40",
-            (since_iso,),
-        )
-    ]
-
-
 def build_report(
     conn: sqlite3.Connection,
     *,
@@ -1453,7 +1154,6 @@ def build_report(
     help_ids = {int(c) for c in help_channel_ids}
     triage = triage_decisions(conn, since_iso=since_iso)
     issues = tracked_issues(conn, since_iso=since_iso)
-    playbook = playbook_activity(conn, since_iso=since_iso)
 
     out: list[str] = [f"# ChaosX feedback report (since {since_iso[:10]})", ""]
     out.append(
@@ -1533,12 +1233,6 @@ def build_report(
         state = row["state"] + (f"/{row['state_reason'].lower()}" if row["state_reason"] else "")
         told = f", reporter told ({row['notify_status']})" if row["notified_at"] else ""
         out.append(f"- {row['source']} {row['repo']}#{row['number']} [{state}{told}] {_one_line(row['title'], 120)}")
-
-    out += ["", "## Playbook drafts (owner answers)"]
-    if not playbook:
-        out.append("_None._")
-    for row in playbook:
-        out.append(f"- #{row['id']} [{row['status']}] {_one_line(row['pattern'], 140)} — {_one_line(row['entry_answer'], 160)}")
 
     covered = {
         "answer_feedback": [int(r["id"]) for r in ratings],

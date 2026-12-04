@@ -1,0 +1,76 @@
+"""ChaosX recalls what was said before from the public archive (replaced the approve-a-Q&A playbook drafts)."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+from chaosx_bot.server_intel import past_discussion_block
+
+OWNER = 789
+BOT = 555
+
+
+def _db(tmp_path):
+    db = tmp_path / "a.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE message_archive (id INTEGER PRIMARY KEY, message_id INTEGER, channel_id INTEGER, author_id INTEGER,"
+        " author_name TEXT, content TEXT, created_at TEXT, visibility TEXT DEFAULT 'public')"
+    )
+    now = datetime.now(timezone.utc)
+
+    def add(mid, author, name, content, *, hours_ago=48, visibility="public"):
+        when = (now - timedelta(hours=hours_ago)).isoformat(timespec="seconds")
+        conn.execute(
+            "INSERT INTO message_archive (message_id, channel_id, author_id, author_name, content, created_at, visibility)"
+            " VALUES (?, 1, ?, ?, ?, ?, ?)",
+            (mid, author, name, content, when, visibility),
+        )
+
+    add(1, 42, "member", "Should I use Bypass Group Nodes in the Restore Details section of the workflow?")
+    add(2, OWNER, "Hoops", "No, just disable the group nodes in Restore Details. No need to bypass anything.", hours_ago=47)
+    add(3, BOT, "ChaosX", "Bypass group nodes restore details answer from the bot itself")
+    add(4, 43, "other", "secret bypass group nodes restore details talk", visibility="private")
+    add(5, 44, "fresh", "bypass group nodes in restore details, asked a minute ago", hours_ago=0)
+    add(6, 45, "chatter", "what a nice day")
+    conn.commit()
+    conn.close()
+    return db
+
+
+def test_recalls_matching_public_messages_with_the_owner_first(tmp_path):
+    block = past_discussion_block(
+        _db(tmp_path), "do I bypass the group nodes in restore details?", exclude_author_ids=(BOT,), owner_id=OWNER
+    )
+    lines = block.splitlines()
+    assert lines[0].startswith("Said earlier in the server")
+    assert "Hoops McCann: No, just disable" in lines[1]  # owner first on equal relevance
+    assert "member: Should I use Bypass" in block
+    assert "from the bot itself" not in block  # the bot's own answers are not memory
+    assert "secret" not in block  # private messages never reach a public answer
+    assert "a minute ago" not in block  # the live channel context already has fresh lines
+    assert "nice day" not in block
+    assert "never quote it back word for word" in block
+
+
+def test_nothing_relevant_means_no_block(tmp_path):
+    assert past_discussion_block(_db(tmp_path), "how do I install the music pack?", owner_id=OWNER) == ""
+    assert past_discussion_block(tmp_path / "missing.db", "bypass group nodes", owner_id=OWNER) == ""
+
+
+def test_lines_are_trimmed_and_mentions_never_ping(tmp_path):
+    db = _db(tmp_path)
+    conn = sqlite3.connect(db)
+    old = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat(timespec="seconds")
+    conn.execute(
+        "INSERT INTO message_archive (message_id, channel_id, author_id, author_name, content, created_at, visibility)"
+        " VALUES (9, 1, 46, 'long', ?, ?, 'public')",
+        ("<@123> bypass group nodes restore details " + "x" * 600, old),
+    )
+    conn.commit()
+    conn.close()
+    block = past_discussion_block(db, "bypass group nodes restore details", owner_id=OWNER, max_chars_each=120)
+    long_line = next(line for line in block.splitlines() if "long:" in line)
+    assert "<@123>" not in long_line and "@member" in long_line
+    assert long_line.endswith("…") and len(long_line) < 160

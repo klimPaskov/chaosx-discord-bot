@@ -1,4 +1,4 @@
-"""The feedback/learning loop: written feedback, owner-taught playbook, weekly gaps, issue follow-up."""
+"""The feedback/learning loop: written feedback, weekly gaps, issue follow-up."""
 
 from __future__ import annotations
 
@@ -150,71 +150,6 @@ def test_backfill_finds_addressed_feedback_and_writes_through_storage(tmp_path):
     assert feedback_loop.write_backfill(db, candidates, owner_id=OWNER) == 0  # idempotent
     rows = sqlite3.connect(db).execute("SELECT source, kind FROM bot_feedback ORDER BY message_id").fetchall()
     assert rows == [("backfill", "correction"), ("backfill", "request"), ("backfill", "complaint")]
-
-
-# --- (C) owner-taught playbook --------------------------------------------------------------------------------------
-
-
-def test_owner_answer_filters():
-    assert feedback_loop.owner_answer_is_substantive("Mod Setup installs both MCP servers for you, no manual step")
-    assert feedback_loop.owner_answer_is_substantive("https://github.com/klimPaskov/HOI4-Mod-Setup")
-    assert not feedback_loop.owner_answer_is_substantive("lol")
-    assert not feedback_loop.owner_answer_is_substantive("thanks!")
-    assert feedback_loop.looks_like_question("how do I check that the MCP works?")
-    assert not feedback_loop.looks_like_question("ok thanks")
-
-
-def test_draft_parsing_and_fallback():
-    parsed = feedback_loop.parse_draft('{"skip": false, "pattern": "How do I check the MCP works?", "answer": "Ask the agent to list its tools."}')
-    assert parsed == {"skip": False, "pattern": "How do I check the MCP works?", "answer": "Ask the agent to list its tools."}
-    assert feedback_loop.parse_draft('{"skip": true}') == {"skip": True}
-    assert feedback_loop.parse_draft("nope") is None
-    fallback = feedback_loop.fallback_draft(question="<@5> how do I x?", answer="Do y then z.")
-    assert fallback["pattern"] == "how do I x?" and fallback["answer"] == "Do y then z."
-
-
-def test_playbook_lifecycle_feeds_load_playbook(tmp_path):
-    db = tmp_path / "pb.db"
-    base = help_center.load_playbook()
-    keep = feedback_loop.save_draft(
-        db, channel_id=HELP, question_message_id=1, question_author_id=7, question_text="how do I check the MCP?",
-        answer_message_id=2, answer_text="ask it", pattern="How do I check the MCP works?",
-        entry_answer="Ask the agent to list the hoi4 tools; if none show, run Repair in Mod Setup.",
-    )
-    drop = feedback_loop.save_draft(
-        db, channel_id=HELP, question_message_id=3, question_author_id=7, question_text="q", answer_message_id=4,
-        answer_text="a", pattern="Something one-off", entry_answer="not useful",
-    )
-    pending = feedback_loop.save_draft(
-        db, channel_id=HELP, question_message_id=5, question_author_id=7, question_text="q", answer_message_id=6,
-        answer_text="a", pattern="Still pending", entry_answer="pending answer",
-    )
-    assert feedback_loop.pending_draft_for_question(db, 5)["id"] == pending
-    assert feedback_loop.draft_has_answer_message(db, 6) and not feedback_loop.draft_has_answer_message(db, 66)
-    approved = feedback_loop.decide_draft(db, keep, status="approved", decided_by=OWNER, entry_answer="Edited answer.")
-    assert approved["status"] == "approved" and approved["entry_answer"] == "Edited answer."
-    assert feedback_loop.decide_draft(db, keep, status="discarded", decided_by=OWNER) is None  # decided once
-    feedback_loop.decide_draft(db, drop, status="discarded", decided_by=OWNER)
-    text = help_center.load_playbook(db)
-    assert text.startswith(base[:50])
-    assert "How do I check the MCP works?" in text and "Edited answer." in text
-    assert "Something one-off" not in text and "Still pending" not in text
-    help_center.configure_learned_playbook(db)
-    try:
-        assert "Edited answer." in help_center.load_playbook()
-        assert "Edited answer." in help_center.support_guide(bot_spam_channel_id=1)
-    finally:
-        help_center.configure_learned_playbook(None)
-    assert help_center.load_playbook() == base
-
-
-def test_draft_message_text_is_concise():
-    text = feedback_loop.draft_message_text(
-        {"id": 3, "channel_id": HELP, "pattern": "Q?", "entry_answer": "A.", "jump_url": "https://discord.com/x"}
-    )
-    assert "#3" in text and "**Q:** Q?" in text and "**A:** A." in text and "Approve" in text
-    done = feedback_loop.draft_message_text({"id": 3, "pattern": "Q?", "entry_answer": "A."}, decided_note="Approved")
-    assert done.endswith("-# Approved")
 
 
 # --- (E) issues -----------------------------------------------------------------------------------------------------

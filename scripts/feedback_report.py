@@ -8,8 +8,7 @@ Run this first when the owner says "improve the bot". It lists, for the window:
 * written feedback from members (corrections, complaints, requests, praise),
 * help-center questions that got 👎, were asked repeatedly, or went unanswered,
 * which README likely lacks the answer, plus open knowledge gaps,
-* recent auto-issue triage decisions and the issues filed from Discord (with their state),
-* playbook drafts drafted from the owner's answers.
+* recent auto-issue triage decisions and the issues filed from Discord (with their state).
 
 The database is opened read-only unless --mark-reviewed is given; that flag marks the listed ratings and written
 feedback as reviewed so the next report only shows new items.

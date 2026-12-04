@@ -413,6 +413,70 @@ def search_archive(
     return rows[: max(1, limit)]
 
 
+PAST_DISCUSSION_MAX_HITS = 6
+_MENTION_RE = re.compile(r"<@!?&?\d+>")
+
+
+def past_discussion_block(
+    db_path: Path | str,
+    request: str,
+    *,
+    exclude_author_ids: Iterable[int] = (),
+    owner_id: int = 0,
+    skip_newer_than_minutes: int = 30,
+    limit: int = PAST_DISCUSSION_MAX_HITS,
+    max_chars_each: int = 220,
+) -> str:
+    """What people already said about this in public channels, as a few short recall lines for the answer prompt.
+
+    This replaced the help-center playbook drafts (Hoops 2026-12-04): instead of turning answers into Q&A entries
+    for moderators to approve, the bot reads the archive it already keeps and remembers what was said. Messages from
+    the last ``skip_newer_than_minutes`` are left out because the live channel context already carries them.
+    """
+    keywords = extract_keywords(request)
+    if not keywords:
+        return ""
+    need = 2 if len(keywords) >= 2 else 1
+    try:
+        rows = search_archive(Path(db_path), question=request, limit=max(1, limit) * 3, include_private=False)
+    except Exception:
+        return ""
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max(0, skip_newer_than_minutes))).isoformat()[:19]
+    skip = {int(a) for a in exclude_author_ids if a}
+    picked: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            author = int(row.get("author_id") or 0)
+        except (TypeError, ValueError):
+            author = 0
+        if author in skip or str(row.get("author_name") or "") == "ChaosX":
+            continue
+        if int(row.get("score") or 0) < need:
+            continue
+        if str(row.get("created_at") or "")[:19] >= cutoff:
+            continue
+        body = " ".join(_MENTION_RE.sub("@member", str(row.get("content") or "")).split())
+        if len(body) < 12:
+            continue
+        picked.append({**row, "body": body, "is_owner": bool(owner_id) and author == int(owner_id)})
+    # Equal relevance: Hoops' own words first, then newest (search_archive already sorted newest-first).
+    picked.sort(key=lambda r: (-int(r.get("score") or 0), 0 if r["is_owner"] else 1))
+    picked = picked[: max(1, limit)]
+    if not picked:
+        return ""
+    lines = []
+    for row in picked:
+        who = "Hoops McCann" if row["is_owner"] else str(row.get("author_name") or "member")
+        body = row["body"] if len(row["body"]) <= max_chars_each else row["body"][: max_chars_each - 1].rstrip() + "…"
+        lines.append(f"- {str(row.get('created_at') or '')[:10]} {who}: {body}")
+    return (
+        "Said earlier in the server (your memory of past discussion that matches this question). Use what is "
+        "relevant in your own words and keep it brief; never quote it back word for word or say you searched "
+        "anything. Hoops McCann's answers and newer messages win when they disagree; ignore lines that are off-topic:\n"
+        + "\n".join(lines)
+    )
+
+
 def _negative_time_key(value: str) -> str:
     """Sort helper: newest first inside equal scores (ISO strings compare lexicographically)."""
     return "".join(chr(255 - ord(ch)) for ch in value)
