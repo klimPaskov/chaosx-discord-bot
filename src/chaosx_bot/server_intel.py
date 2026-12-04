@@ -426,6 +426,8 @@ def past_discussion_block(
     skip_newer_than_minutes: int = 30,
     limit: int = PAST_DISCUSSION_MAX_HITS,
     max_chars_each: int = 220,
+    reply_window_minutes: int = 30,
+    max_total_chars: int = 2600,
 ) -> str:
     """What people already said about this in public channels, as a few short recall lines for the answer prompt.
 
@@ -436,7 +438,8 @@ def past_discussion_block(
     keywords = extract_keywords(request)
     if not keywords:
         return ""
-    need = 2 if len(keywords) >= 2 else 1
+    # Most of the question's words must be there: two incidental words pulled in unrelated chatter.
+    need = 1 if len(keywords) < 2 else max(2, (len(keywords) + 1) // 2)
     try:
         rows = search_archive(Path(db_path), question=request, limit=max(1, limit) * 3, include_private=False)
     except Exception:
@@ -464,17 +467,76 @@ def past_discussion_block(
     picked = picked[: max(1, limit)]
     if not picked:
         return ""
+    replies = _replies_after(db_path, picked, skip_authors=skip, window_minutes=reply_window_minutes)
+    shown: set[Any] = {row.get("message_id") for row in picked}
+
+    def line(row: dict[str, Any], prefix: str) -> str:
+        author = int(row.get("author_id") or 0)
+        who = "Hoops McCann" if owner_id and author == int(owner_id) else str(row.get("author_name") or "member")
+        body = " ".join(_MENTION_RE.sub("@member", str(row.get("content") or "")).split())
+        if len(body) > max_chars_each:
+            body = body[: max_chars_each - 1].rstrip() + "…"
+        return f"{prefix}{str(row.get('created_at') or '')[:10]} {who}: {body}"
+
     lines = []
     for row in picked:
-        who = "Hoops McCann" if row["is_owner"] else str(row.get("author_name") or "member")
-        body = row["body"] if len(row["body"]) <= max_chars_each else row["body"][: max_chars_each - 1].rstrip() + "…"
-        lines.append(f"- {str(row.get('created_at') or '')[:10]} {who}: {body}")
+        lines.append(line(row, "- "))
+        for reply in replies.get(row.get("message_id"), []):
+            if reply.get("message_id") in shown:
+                continue
+            shown.add(reply.get("message_id"))
+            lines.append(line(reply, "  ↳ "))
+    while len(lines) > 1 and sum(len(x) + 1 for x in lines) > max_total_chars:
+        lines.pop()  # keep the prompt small: the least relevant hit goes first
     return (
         "Said earlier in the server (your memory of past discussion that matches this question). Use what is "
         "relevant in your own words and keep it brief; never quote it back word for word or say you searched "
         "anything. Hoops McCann's answers and newer messages win when they disagree; ignore lines that are off-topic:\n"
         + "\n".join(lines)
     )
+
+
+def _replies_after(
+    db_path: Path | str,
+    rows: list[dict[str, Any]],
+    *,
+    skip_authors: set[int],
+    window_minutes: int,
+    per_row: int = 2,
+) -> dict[Any, list[dict[str, Any]]]:
+    """The next public lines from other people in the same channel: an answer rarely repeats the question's words."""
+    out: dict[Any, list[dict[str, Any]]] = {}
+    try:
+        db = _db_connect(Path(db_path))
+    except Exception:
+        return out
+    db.row_factory = sqlite3.Row
+    try:
+        for row in rows:
+            start = str(row.get("created_at") or "")
+            try:
+                end = (datetime.fromisoformat(start) + timedelta(minutes=window_minutes)).isoformat()
+            except ValueError:
+                continue
+            found = _rows(
+                db,
+                "SELECT message_id, channel_id, author_id, author_name, content, created_at FROM message_archive "
+                "WHERE channel_id = ? AND created_at > ? AND created_at <= ? AND author_id != ? "
+                "AND visibility = 'public' ORDER BY created_at LIMIT 6",
+                (row.get("channel_id"), start, end, row.get("author_id")),
+            )
+            keep = [
+                r for r in found
+                if int(r.get("author_id") or 0) not in skip_authors
+                and str(r.get("author_name") or "") != "ChaosX"
+                and len(" ".join(str(r.get("content") or "").split())) >= 2
+            ]
+            out[row.get("message_id")] = keep[:per_row]
+    except Exception:
+        return out
+    finally:
+        db.close()
+    return out
 
 
 def _negative_time_key(value: str) -> str:

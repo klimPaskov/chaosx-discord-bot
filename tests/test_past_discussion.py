@@ -54,6 +54,30 @@ def test_recalls_matching_public_messages_with_the_owner_first(tmp_path):
     assert "never quote it back word for word" in block
 
 
+def test_the_answer_that_followed_is_recalled_even_without_the_question_words(tmp_path):
+    db = _db(tmp_path)
+    conn = sqlite3.connect(db)
+    base = datetime.now(timezone.utc) - timedelta(days=4)
+
+    def add(mid, author, name, content, minutes):
+        conn.execute(
+            "INSERT INTO message_archive (message_id, channel_id, author_id, author_name, content, created_at, visibility)"
+            " VALUES (?, 7, ?, ?, ?, ?, 'public')",
+            (mid, author, name, content, (base + timedelta(minutes=minutes)).isoformat(timespec="seconds")),
+        )
+
+    add(20, 50, "asker", "If I get banned from Claude, what alternative should I pick?", 0)
+    add(21, BOT, "ChaosX", "bot reply that must not show", 1)
+    add(22, OWNER, "Hoops", "Alt acc? If not, then Gemini I guess. ChatGPT if you also care about imagegen", 3)
+    add(23, 51, "late", "way later and unrelated", 90)
+    conn.commit()
+    conn.close()
+    block = past_discussion_block(db, "banned from claude, which alternative should I pick", exclude_author_ids=(BOT,), owner_id=OWNER)
+    assert "asker: If I get banned from Claude" in block
+    assert "  ↳ " in block and "Hoops McCann: Alt acc? If not, then Gemini" in block
+    assert "bot reply" not in block and "way later" not in block
+
+
 def test_nothing_relevant_means_no_block(tmp_path):
     assert past_discussion_block(_db(tmp_path), "how do I install the music pack?", owner_id=OWNER) == ""
     assert past_discussion_block(tmp_path / "missing.db", "bypass group nodes", owner_id=OWNER) == ""
