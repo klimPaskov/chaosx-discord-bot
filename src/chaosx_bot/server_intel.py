@@ -29,7 +29,8 @@ MAX_ASK_SAMPLES = 60
 MAX_REFUSED_SAMPLES = 12
 MAX_ARCHIVE_HITS = 25
 MAX_INTEL_CHARS = 2000
-PUBLIC_ASK_REDIRECT_MARKER = "I can only answer Chaos Redux questions"
+PUBLIC_ASK_REDIRECT_MARKER = "outside what I cover"
+PUBLIC_ASK_REDIRECT_OLD_MARKER = "I can only answer Chaos Redux"
 
 # Words that carry no topical signal when grouping what people asked.
 QUESTION_STOPWORDS = {
@@ -119,8 +120,9 @@ def collect_intel(
         facts.refused = _rows(
             db,
             "SELECT created_at, actor_id, channel_id, request FROM message_ask_memory "
-            "WHERE created_at >= ? AND output_excerpt LIKE ?" + skip_actor + " ORDER BY created_at DESC LIMIT ?",
-            (since, f"%{PUBLIC_ASK_REDIRECT_MARKER}%", *who, MAX_REFUSED_SAMPLES),
+            "WHERE created_at >= ? AND (output_excerpt LIKE ? OR output_excerpt LIKE ?)" + skip_actor
+            + " ORDER BY created_at DESC LIMIT ?",
+            (since, f"%{PUBLIC_ASK_REDIRECT_MARKER}%", f"%{PUBLIC_ASK_REDIRECT_OLD_MARKER}%", *who, MAX_REFUSED_SAMPLES),
         )
         facts.shadow = _rows(
             db,

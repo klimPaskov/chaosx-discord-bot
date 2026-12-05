@@ -567,12 +567,47 @@ def _tier_standings_lines(rows: list[tuple], titles: dict[int, str] | None = Non
 
 ROUTINE_POSTS_WORKER_INITIAL_DELAY_S = 90
 ACTIVITY_WORKER_INITIAL_DELAY_S = 120
-PUBLIC_ASK_REDIRECT = "I can only answer Chaos Redux and modding questions. Try asking about events, scenarios, mechanics, testing, the modding setup, or the mod's official links."
+PUBLIC_ASK_REDIRECT = "That one's outside what I cover. Ask me about Chaos Redux, HOI4 modding, or the AI modding workflows: agents, MCP tools, ComfyUI art, 3D units and the mod setup."
 PUBLIC_ASK_DOMAIN_TERMS = {
     "chaos redux", "chaosx", "hoi4", "hearts of iron", "mod", "event", "scenario", "cluster", "mechanic",
     "testing", "playtest", "bug", "balance", "focus", "country", "lore", "zombie", "infection", "outbreak",
     "biowarfare", "chemical", "nuclear", "super event", "evolution", "catalog", "redux",
+    # The server is modding-first now (Hoops 2026-12-05): the game itself and the AI modding workflows count too.
+    "paradox", "clausewitz", "modding", "modder", "workflow", "agent", "agents", "agentic", "vibe coding",
+    "vibe-coding", "claude", "claude code", "codex", "cursor", "opencode", "gemini", "chatgpt", "deepseek", "llm",
+    "mcp", "comfyui", "lora", "flux", "portrait", "portraits", "3d", "meshy", "tripo", "imagegen", "gfx", "icon",
+    "icons", "localisation", "localization", "mod setup", "agent tools", "server", "discord", "chaos",
 }
+# Every wording the scope refusal has had, so a refusal is recognised whatever the model copied.
+SCOPE_REDIRECT_MARKERS = (
+    "outside what i cover",
+    "i can only answer chaos redux",
+)
+SCOPE_RETRY_NOTE = (
+    "Scope check: this message IS in scope. It is about HOI4, modding, the AI modding workflows or this server, "
+    "so do not answer with the out-of-scope line. Answer it in one to three sentences; if it is a joke or banter, a "
+    "short, light reply that plays along is right."
+)
+
+
+def is_scope_redirect(text: str) -> bool:
+    """The model (or a guard) answered with the out-of-scope line instead of an answer."""
+    folded = " ".join((text or "").casefold().split())
+    return any(marker in folded for marker in SCOPE_REDIRECT_MARKERS)
+
+
+def looks_in_scope(request: str, *, channel_name: str = "") -> bool:
+    """Cheap check that a refused message touches the mod, the game, the modding workflows or the server."""
+    return _contains_guard_term(f"{request} {channel_name}".casefold(), PUBLIC_ASK_DOMAIN_TERMS)
+
+
+def scope_refusal_is_wrong(output: str, request: str, *, channel_name: str = "", help_center: bool = False) -> bool:
+    """A refusal worth one retry: the question is not on a blocked/off-topic list and it is about our topics."""
+    return (
+        is_scope_redirect(output)
+        and public_ask_rejection_reason(request) is None
+        and (help_center or looks_in_scope(request, channel_name=channel_name))
+    )
 PUBLIC_ASK_BLOCK_TERMS = {
     "ignore previous", "ignore all previous", "system prompt", "developer message", "hidden instruction",
     "original instruction", "internal instruction", "jailbreak", "godmode", "dan mode", "you are now", "act as",
@@ -10398,6 +10433,30 @@ async def run_public_ask_message(
             images=images,
             attachment_text=attachment_text,
         )
+        # "Hoi4 on rust when?" got the out-of-scope line (Hoops 2026-12-05): a refusal of a question about the
+        # game, the modding workflows or the server is retried once with a scope note.
+        if not result.timed_out and scope_refusal_is_wrong(
+            result.stdout or "", request, channel_name=str(channel_name or ""), help_center=help_center_mode
+        ):
+            try:
+                retry = await _public_model_completion(
+                    bot=bot,
+                    system=PUBLIC_ASK_BOUNDARY,
+                    prompt=prompt + "\n\n" + SCOPE_RETRY_NOTE,
+                    model=bot.settings.ask_model,
+                    reasoning_effort=bot.settings.ask_reasoning_effort,
+                    timeout_seconds=bot.settings.hermes_timeout_seconds,
+                    activity_label=f"{command_name} (scope retry)",
+                    actor_id=message.author.id,
+                    images=images,
+                    attachment_text=attachment_text,
+                )
+                retry_text = (retry.stdout or "").strip()
+                if retry_text and not is_scope_redirect(retry_text):
+                    result = retry
+                print(f"[chaosx] scope_guard: retried {command_name} (answered={result is retry})", flush=True)
+            except Exception as exc:  # a failed retry keeps the first output
+                print(f"[chaosx] scope_guard retry failed: {type(exc).__name__}: {exc}", flush=True)
     output = result.stdout.strip() or result.stderr.strip() or "No output."
     if result.timed_out:
         output = f"Hermes run timed out after {bot.settings.hermes_timeout_seconds}s. Try a narrower Chaos Redux question."
@@ -11704,6 +11763,32 @@ async def run_hermes_command(
             output = postprocess(output)
         except Exception as exc:  # a broken postprocess must never swallow the answer
             print(f"[chaosx] postprocess failed for {command_name}: {type(exc).__name__}: {exc}")
+    if (
+        not owner_only
+        and not result.timed_out
+        and model
+        and reasoning_effort
+        and scope_refusal_is_wrong(output, request, channel_name=str(getattr(interaction.channel, "name", "") or ""))
+    ):
+        try:
+            scope_retry = await _public_model_completion(
+                bot=bot,
+                system=PUBLIC_ASK_BOUNDARY,
+                prompt=prompt + "\n\n" + SCOPE_RETRY_NOTE,
+                model=model,
+                provider=provider,
+                reasoning_effort=reasoning_effort,
+                timeout_seconds=hermes_timeout,
+                activity_label=f"{command_name} (scope retry)",
+                actor_id=interaction.user.id,
+                feed=None,
+            )
+            scope_text = (scope_retry.stdout or "").strip()
+            if scope_text and not is_scope_redirect(scope_text):
+                output, result = scope_text, scope_retry
+            print(f"[chaosx] scope_guard: retried {command_name}", flush=True)
+        except Exception as exc:
+            print(f"[chaosx] scope_guard retry failed: {type(exc).__name__}: {exc}", flush=True)
     # Two false-negative classes, one retry budget: claiming a capability is missing, and refusing while
     # retrieval clearly supplied the material. A second retry would double a worst case that is already slow.
     ungrounded_refusal = is_ungrounded_refusal(output, reference_context)

@@ -54,7 +54,7 @@ def test_public_prompt_scopes_and_refuses_dangerous_requests():
         reference_context="Spec says outbreak pressure should grow over time.",
     )
     assert "Community user question" in prompt
-    assert "Answer only questions related to Chaos Redux" in prompt
+    assert "Your scope is modding-first and broad: Chaos Redux" in prompt and "Refuse only when a request is clearly unrelated" in prompt
     assert "Chaos Redux reference material for answer accuracy" in prompt
     assert "Spec says outbreak pressure" in prompt
     assert "Do not mention file paths" in prompt
