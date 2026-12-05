@@ -53,11 +53,16 @@ def test_managed_posts_fit_discord_and_use_channel_mentions():
 def test_guide_keeps_the_live_layout():
     guide = server_map.render_server_guide()
     assert guide.startswith("**Chaos Redux server guide**\n\n• <#1395470053574574202> — New member reception.\n\n")
+    community = guide.index("**<#1395459672055480342>**")
     vibe = guide.index("**<#1507114984629473433>**")
     jam = guide.index("**<#1576588368249233408>**")
-    order = [guide.index(f"<#{c.id}>", vibe) for c in (server_map.HELP_CENTER, server_map.VIBE_CODING,
-                                                         server_map.SKILLS_FORUM, server_map.MODDING_IDEAS)]
+    # Help center is the last Community channel, right below introduce-yourself (Hoops 2026-12-05).
+    intro, help_center = (guide.index(f"<#{c.id}>", community) for c in (server_map.INTRODUCTIONS, server_map.HELP_CENTER))
+    assert community < intro < help_center < guide.index("**<#", community + 1)
+    order = [guide.index(f"<#{c.id}>", vibe) for c in (server_map.VIBE_CODING, server_map.SKILLS_FORUM,
+                                                         server_map.MODDING_IDEAS)]
     assert order == sorted(order) and order[-1] < jam
+    assert server_map.HELP_CENTER not in next(s for s in server_map.GUIDE_SECTIONS if s.title == "Vibe-coding").channels
 
 
 def test_modding_jam_is_its_own_section_after_vibe_coding():

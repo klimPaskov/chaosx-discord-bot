@@ -116,9 +116,10 @@ CATEGORY_MISC = 1395467543094886411
 GUIDE_SECTIONS: tuple[Section, ...] = (
     Section(None, "Start", (WELCOME,)),
     Section(CATEGORY_INFORMATION, "Information", (RULES, ANNOUNCEMENTS, INFO, COMMITS, UPDATES)),
-    Section(CATEGORY_COMMUNITY, "Community", (GENERAL, LORE, MEMES, INTRODUCTIONS)),
+    # Help center sits under Community, right below introduce-yourself (Hoops 2026-12-05).
+    Section(CATEGORY_COMMUNITY, "Community", (GENERAL, LORE, MEMES, INTRODUCTIONS, HELP_CENTER)),
     Section(CATEGORY_SUGGESTIONS, "Suggestions", (EVENT_IDEAS, SUGGESTIONS, ISSUES, TESTING)),
-    Section(CATEGORY_VIBE_CODING, "Vibe-coding", (HELP_CENTER, VIBE_CODING, SKILLS_FORUM, MODDING_IDEAS)),
+    Section(CATEGORY_VIBE_CODING, "Vibe-coding", (VIBE_CODING, SKILLS_FORUM, MODDING_IDEAS)),
     Section(
         CATEGORY_MODDING_JAM,
         "Modding jam",
