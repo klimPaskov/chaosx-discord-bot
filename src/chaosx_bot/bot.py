@@ -8771,6 +8771,46 @@ async def handle_message_ask(bot: ChaosXBot, message: discord.Message) -> bool:
     return True
 
 
+OWNER_FOLLOWUP_SECONDS = 20 * 60
+_OWNER_ASK_RE = re.compile(
+    r"\?|^\s*(?:i\s+meant|i\s+mean|no|nope|wrong|not\s+what|explain|describe|elaborate|tell|show|give|list|"
+    r"compare|summari[sz]e|what|how|why|who|which|where|when|can\s+you|could\s+you|do\s+you|is\s+there|are\s+there)\b",
+    re.IGNORECASE,
+)
+
+
+def owner_line_is_for_bot(content: str) -> bool:
+    """A question, correction or instruction rather than a note for a member."""
+    return bool(_OWNER_ASK_RE.search(content or ""))
+
+
+async def owner_followup_parent(message: Any, bot_id: int) -> int | None:
+    """The ChaosX answer Hoops is following up on in #help-center, or None when he is talking to a member.
+
+    Answer only when the message just above is a recent ChaosX answer, Hoops is not replying to or mentioning
+    someone else, and the line reads as a question or instruction.
+    """
+    if not bot_id or not owner_line_is_for_bot(getattr(message, "content", "") or ""):
+        return None
+    author_id = getattr(getattr(message, "author", None), "id", 0)
+    if any(getattr(u, "id", 0) not in (bot_id, author_id) for u in (getattr(message, "mentions", None) or [])):
+        return None
+    if getattr(getattr(message, "reference", None), "message_id", None):
+        return None  # a reply to someone else (a reply to the bot never gets here)
+    try:
+        previous = [m async for m in message.channel.history(limit=1, before=message)]
+    except Exception as exc:
+        print(f"[help-center] owner follow-up lookup failed: {type(exc).__name__}: {exc}", flush=True)
+        return None
+    if not previous or getattr(previous[0].author, "id", 0) != bot_id:
+        return None
+    created = getattr(previous[0], "created_at", None)
+    now = getattr(message, "created_at", None) or datetime.now(timezone.utc)
+    if created is None or (now - created).total_seconds() > OWNER_FOLLOWUP_SECONDS:
+        return None
+    return int(previous[0].id)
+
+
 async def handle_help_center_message(
     bot: ChaosXBot,
     message: discord.Message,
@@ -8785,10 +8825,18 @@ async def handle_help_center_message(
     settings = bot.settings
     author_id = message.author.id
     bot_spam = int(getattr(settings, "bot_spam_banter_channel_id", 0) or 1396551514469699765)
-    if author_id == settings.owner_id:
-        # Hoops helping someone here must not trigger an answer; addressing the bot still works as everywhere.
-        return not (mentioned or replies_to_bot)
     bot_id = bot.user.id if bot.user else 0
+    if author_id == settings.owner_id:
+        if mentioned or replies_to_bot:
+            return False  # addressing the bot works as everywhere (the owner path)
+        # Hoops helping a member stays unanswered, but a question right under ChaosX's answer is aimed at the
+        # bot ("i meant how do the agents work there?" went unanswered, Hoops 2026-12-06): answer it as a
+        # follow-up to that answer.
+        parent = await owner_followup_parent(message, bot_id)
+        if parent is None:
+            return True
+        parent_bot_message_id = parent
+        replies_to_bot = True
     mentions_other = any(
         getattr(user, "id", 0) not in (bot_id, author_id) and not getattr(user, "bot", False)
         for user in (getattr(message, "mentions", None) or [])
@@ -8812,6 +8860,8 @@ async def handle_help_center_message(
     )
     if kind == "ack":
         return True
+    if kind == "casual" and author_id == settings.owner_id:
+        kind = "help"
     if kind == "casual":
         action = bot.help_center.casual_action(author_id)
         print(f"[help-center] casual line from {author_id}: {action}", flush=True)
