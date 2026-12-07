@@ -24,6 +24,14 @@ HOME_RE = re.compile(r"[\"'](~/[^\"'\n]{2,100})[\"']")
 ENV_RE = re.compile(r"[\"']([A-Z][A-Z0-9_]{3,40})[\"']")
 MAX_FILES = 400
 MAX_BYTES = 400_000
+# Product names whose repository slug kept an older name. The note file keeps the slug (links point at it); the
+# title uses the product name members know.
+DISPLAY_NAMES = {"HOI4-Mod-Setup": "HOI4 Agentic Setup"}
+
+
+def note_title(repo: str) -> str:
+    display = DISPLAY_NAMES.get(repo)
+    return f"{display} (repo {repo})" if display else repo
 
 
 def source_files(root: Path) -> list[Path]:
@@ -80,7 +88,7 @@ def build_note(name: str, root: Path) -> str:
     data = scan(root)
     entries = Path(root).name
     lines = [
-        f"# {entries} — how it actually behaves",
+        f"# {note_title(entries)} — how it actually behaves",
         "",
         f"Generated from `{root}` source ({data['scanned']['n']} files). This note exists because a README describes",
         "intent while the code decides behaviour: when the app says something is not installed, these are the paths",
