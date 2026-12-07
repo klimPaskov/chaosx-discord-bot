@@ -6,6 +6,7 @@ from typing import Optional
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from . import commit_feed
 from .cost import DEFAULT_PRICING
 
 
@@ -264,6 +265,25 @@ class Settings(BaseSettings):
     server_text_sync_enabled: bool = Field(
         default=True,
         description="Edit the managed #info posts (server_map.MANAGED_MESSAGES) on startup and daily when they differ",
+    )
+    commit_feed_enabled: bool = Field(
+        default=True,
+        description="Post default-branch commits from every ecosystem repo in #git-commits (commit_feed.py)",
+    )
+    commit_feed_channel_id: int = Field(default=1411735816975421640, description="#git-commits (opt-in channel)")
+    commit_feed_repos: str = Field(
+        default=commit_feed.DEFAULT_REPOS,
+        description="Comma-separated owner/repo=Label list the commit feed follows; the label names the product",
+    )
+    commit_feed_poll_seconds: int = Field(default=300, ge=60, description="How often the commit feed polls GitHub")
+    commit_feed_quiet_minutes: float = Field(
+        default=10, ge=0, description="Hold a repo's new commits until it has been quiet this long, then post them together"
+    )
+    commit_feed_max_wait_minutes: float = Field(
+        default=60, ge=0, description="Post held commits after this long even if the repo is still busy"
+    )
+    commit_feed_max_lines: int = Field(
+        default=8, ge=1, le=25, description="Commit lines per repo in one post; the rest become '…and N earlier'"
     )
     auto_issue_enabled: bool = Field(
         default=True,

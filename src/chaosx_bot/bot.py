@@ -386,6 +386,7 @@ from . import help_center
 from . import projects
 from . import community_vote
 from . import doc_watch
+from . import commit_feed
 from . import topic_guides
 from . import auto_issues
 from . import feedback_loop
@@ -3318,6 +3319,45 @@ class ChaosXBot(discord.Client):
                 print(f"[doc-watch] round failed: {type(exc).__name__}: {exc}", flush=True)
             await asyncio.sleep(3600)
 
+    # ------------------------------------------------------------------ #git-commits feed (commit_feed.py)
+    async def run_commit_feed_once(self, gh: Any = None) -> dict[str, Any]:
+        """One poll: record new default-branch commits, post the ready batches, mark them posted only after a send."""
+        repos = commit_feed.parse_repos(self.settings.commit_feed_repos)
+        batches, notes = await commit_feed.poll(
+            self.store,
+            repos,
+            gh or commit_feed.gh_api,
+            quiet_minutes=self.settings.commit_feed_quiet_minutes,
+            max_wait_minutes=self.settings.commit_feed_max_wait_minutes,
+        )
+        result: dict[str, Any] = {"repos": len(repos), "ready": len(batches), "posted": 0, "notes": notes}
+        if not batches:
+            return result
+        channel: Any = self.get_channel(self.settings.commit_feed_channel_id) or await self.fetch_channel(
+            self.settings.commit_feed_channel_id
+        )
+        embeds = [commit_feed.render_embed(b, max_lines=self.settings.commit_feed_max_lines) for b in batches]
+        by_embed = dict(zip((id(e) for e in embeds), batches))
+        for group in commit_feed.pack_messages(embeds):
+            await channel.send(
+                embeds=[discord.Embed.from_dict(e) for e in group], allowed_mentions=discord.AllowedMentions.none()
+            )
+            sent = [by_embed[id(e)] for e in group]
+            await commit_feed.mark_posted(self.store, sent)
+            result["posted"] += sum(len(b.commits) for b in sent)
+        return result
+
+    async def _commit_feed_loop(self) -> None:
+        await asyncio.sleep(120)  # after the startup work
+        while not self.is_closed():
+            try:
+                result = await self.run_commit_feed_once()
+                if result["posted"] or result["notes"]:
+                    print(f"[commit-feed] {result}", flush=True)
+            except Exception as exc:  # noqa: BLE001 - a GitHub or Discord hiccup must not end the loop
+                print(f"[commit-feed] round failed: {type(exc).__name__}: {exc}", flush=True)
+            await asyncio.sleep(max(60, int(self.settings.commit_feed_poll_seconds)))
+
     async def on_guild_emojis_update(self, guild: discord.Guild, before: Any, after: Any) -> None:
         """Hoops adding or removing an icon takes effect without a restart."""
         custom_emoji.refresh()
@@ -3350,6 +3390,10 @@ class ChaosXBot(discord.Client):
             )
         if getattr(self, "_doc_watch_task", None) is None or self._doc_watch_task.done():
             self._doc_watch_task = asyncio.create_task(self._doc_watch_loop(), name="chaosx-doc-watch")
+        if self.settings.commit_feed_enabled and (
+            getattr(self, "_commit_feed_task", None) is None or self._commit_feed_task.done()
+        ):
+            self._commit_feed_task = asyncio.create_task(self._commit_feed_loop(), name="chaosx-commit-feed")
         if self._activity_task is None or self._activity_task.done():
             asyncio.create_task(self.start_voice_chat(), name="chaosx-voice-start")
             self._activity_task = asyncio.create_task(
