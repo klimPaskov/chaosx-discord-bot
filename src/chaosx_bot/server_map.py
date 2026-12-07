@@ -54,7 +54,14 @@ WELCOME = Channel(1395470053574574202, "👋┃welcome", "New member reception."
 RULES = Channel(1395464062367698974, "📕┃rules", "Server rules.")
 ANNOUNCEMENTS = Channel(1395467364916662392, "🔔┃announcements", "Official announcements.", "announcement")
 INFO = Channel(1396027815786188890, "ℹ️┃info", "Server and project information.")
-COMMITS = Channel(1411735816975421640, "👾┃git-commits", "Repository commit updates.")
+COMMITS = Channel(
+    1411735816975421640,
+    "👾┃git-commits",
+    "Repo commits; opt in via Channels & Roles.",
+)
+# #git-commits is opt-in (Hoops, 2026-12-07): @everyone cannot view it, this role can. Nobody is given it automatically;
+# members tick "Git commits" in Channels & Roles (an onboarding prompt that is not part of the join flow).
+COMMITS_ROLE_ID = 1579458318504558632
 UPDATES = Channel(1516054706286235768, "⭐┃updates", "Updates: mod and tool releases, devlogs, workflow changes.")
 
 GENERAL = Channel(1395459672055480344, "💬┃jazz-and-conversation", "General Chaos Redux conversation.")
