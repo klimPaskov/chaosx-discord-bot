@@ -380,7 +380,7 @@ def test_tool_section_lists_every_tool_with_links():
     }
     text = tool_releases.render_section(releases)
     assert text.startswith("### Modding tools")
-    assert "**HOI4 Mod Setup** — [v1.4.0](<https://github.com/klimPaskov/HOI4-Mod-Setup/releases/tag/v1.4.0>) · 2026-11-20" in text
+    assert "**HOI4 Agentic Setup** — [v1.4.0](<https://github.com/klimPaskov/HOI4-Mod-Setup/releases/tag/v1.4.0>) · 2026-11-20" in text
     assert "**hoi4-imagegen** — no release yet" in text
     for project in tool_releases.tool_projects():
         assert project.repo in text or project.key == "mod-setup"

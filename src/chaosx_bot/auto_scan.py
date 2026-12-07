@@ -95,6 +95,8 @@ AUTO_SCAN_DOMAIN_TERMS = {
     "mcp",
     "agent tools",
     "live tools",
+    "hoi4 agentic setup",
+    "agentic setup",
     "hoi4 mod setup",
     "mod setup",
     "hoi4 agent tools",

@@ -209,7 +209,7 @@ def support_guide(*, bot_spam_channel_id: int) -> str:
         "- If one detail would change the answer (OS, app version, provider, which step failed), give the most likely "
         "answer first and then ask for that one detail — never reply with only a question.\n"
         "- No banter, jokes, emoji, or comments about yourself, your speed, or the channel. Plain and helpful.\n"
-        "- Scope here is wide: HOI4 Mod Setup, HOI4 Agent Tools, HOI4 Live Tools, hoi4-imagegen, the ComfyUI portrait "
+        "- Scope here is wide: HOI4 Agentic Setup (formerly HOI4 Mod Setup), HOI4 Agent Tools, HOI4 Live Tools, hoi4-imagegen, the ComfyUI portrait "
         "workflows, Agentic HOI4 Modding (skills, workflow, providers and models), Chaos Redux itself (events, "
         "mechanics, installing, playing, testing), HOI4 modding in general, and this Discord server (channels, "
         "roles, rules, tiers, commands).\n"
@@ -240,14 +240,14 @@ def removed_text(user_id: int, bot_spam_channel_id: int) -> str:
 GUIDELINES_TEXT = """## 🆘 Help center
 
 Ask anything here — **no need to mention ChaosX**. It answers every question:
-» **The tools** — HOI4 Mod Setup, HOI4 Agent Tools, HOI4 Live Tools, hoi4-imagegen, the ComfyUI portrait workflows
+» **The tools** — HOI4 Agentic Setup, HOI4 Agent Tools, HOI4 Live Tools, hoi4-imagegen, the ComfyUI portrait workflows
 » **The workflow** — Agentic HOI4 Modding: skills, providers, which model to use, how the pieces fit together
 » **Chaos Redux** — events, mechanics, installing, playing, testing
 » **HOI4 modding** in general, and **this server** — channels, roles, rules, tiers, commands
 
 **Get a good answer fast**
 » Say what you were doing, what you expected, and what happened.
-» Post screenshots and the exact error text. For Mod Setup, **Copy diagnostics** and paste it.
+» Post screenshots and the exact error text. For Agentic Setup, **Copy diagnostics** and paste it.
 » Mention your OS, app version and provider (Codex, Claude, …) when it is a setup question.
 » Post a few messages in a row if you need to — ChaosX waits a moment and answers them together.
 » Reply to ChaosX's answer to keep going.

@@ -208,7 +208,7 @@ def render_info_help() -> str:
     return f"""## ChaosX community help
 
 ### Ask
-- **{hc}** — the help center. Ask anything there without mentioning ChaosX: HOI4 Mod Setup, the MCP tools, the agentic modding workflow, Chaos Redux, or this server. Post screenshots and error text.
+- **{hc}** — the help center. Ask anything there without mentioning ChaosX: HOI4 Agentic Setup, the MCP tools, the agentic modding workflow, Chaos Redux, or this server. Post screenshots and error text.
 - Anywhere else, mention `@ChaosX` with your question or use `/ask`. Reply to a ChaosX answer to keep the conversation going.
 - `/modding` — quick overview of the agentic HOI4 modding tools and their latest releases.
 
@@ -237,10 +237,10 @@ def render_help_text(links_section: str = "") -> str:
 Use ChaosX for Chaos Redux event info, scenario info, issue reports, testing notes, and cleaner idea/report drafts.
 
 ### Ask
-- **{hc}** — the help center. Ask anything there without mentioning ChaosX: HOI4 Mod Setup, the MCP tools, the agentic modding workflow, Chaos Redux, or this server. Post screenshots and error text; casual chat belongs in {mention(BOT_SPAM)}.
+- **{hc}** — the help center. Ask anything there without mentioning ChaosX: HOI4 Agentic Setup, the MCP tools, the agentic modding workflow, Chaos Redux, or this server. Post screenshots and error text; casual chat belongs in {mention(BOT_SPAM)}.
 - Anywhere else, mention `@ChaosX` with your question or use `/ask`.
-- `/modding` — quick overview of agentic HOI4 modding: the Mod Setup app, both MCP servers, skills and portrait workflows, each tool's latest release, with buttons to ask further.
-- ChaosX also answers **agentic HOI4 modding** questions: the HOI4 Mod Setup app, the Agent Tools and Live Tools MCP servers, skills, and the ComfyUI portrait workflows. Installing them, which server does what, a setup that errors out, or an MCP server that will not start — ask the same way and it will walk you through it.
+- `/modding` — quick overview of agentic HOI4 modding: the Agentic Setup app, both MCP servers, skills and portrait workflows, each tool's latest release, with buttons to ask further.
+- ChaosX also answers **agentic HOI4 modding** questions: the HOI4 Agentic Setup app, the Agent Tools and Live Tools MCP servers, skills, and the ComfyUI portrait workflows. Installing them, which server does what, a setup that errors out, or an MCP server that will not start — ask the same way and it will walk you through it.
 - Reply to a ChaosX answer to continue that conversation. ChaosX remembers what was discussed in that reply chain.
 
 ### Look things up
@@ -256,7 +256,7 @@ Use ChaosX for Chaos Redux event info, scenario info, issue reports, testing not
   - Reaching a tier also colours your name in the server with that tier's colour (the mod's own tier colours).
 
 ### Report or draft feedback
-- `/issue` — report a bug, crash or request for **Chaos Redux or any of the modding tools** (pick the project: the mod, HOI4 Mod Setup, Agent Tools, Live Tools, hoi4-imagegen, ComfyUI portraits, Agentic HOI4 Modding, or ChaosX). The **Report an issue** button in {mention(ISSUES)} opens the same form. ChaosX reviews the form, checks for duplicates and files it in that project's GitHub Issues. Bug/crash forms ask for the error text (`error.log` lines, or Copy diagnostics for Mod Setup). Not sure it is a bug? Ask in {hc} first.
+- `/issue` — report a bug, crash or request for **Chaos Redux or any of the modding tools** (pick the project: the mod, HOI4 Agentic Setup, Agent Tools, Live Tools, hoi4-imagegen, ComfyUI portraits, Agentic HOI4 Modding, or ChaosX). The **Report an issue** button in {mention(ISSUES)} opens the same form. ChaosX reviews the form, checks for duplicates and files it in that project's GitHub Issues. Bug/crash forms ask for the error text (`error.log` lines, or Copy diagnostics for Agentic Setup). Not sure it is a bug? Ask in {hc} first.
 - `/suggestion suggestion:<idea>` — uses AI to turn a rough suggestion into a clearer review note.
 - `/event-idea` — opens a short form (the idea plus optional type, cluster, world-end link and evolution stages). The bot drafts it and shows you a private **preview**: `Post to forum` files it, `Edit` reopens the form with your text, `Discard` throws it away. Nothing is saved or posted until you press a button.
   - Filing earns a little chaos; if the idea is accepted into the plan or reaches the mod, the author earns more.
@@ -315,7 +315,7 @@ def render_issue_panel() -> str:
     """The sticky panel in #issues (the button is IssueOpenView, custom_id chaosx:issue:open)."""
     return (
         f"{ISSUE_PANEL_MARKER}\n\n"
-        "For **Chaos Redux and every modding tool**: HOI4 Mod Setup, HOI4 Agent Tools, HOI4 Live Tools, hoi4-imagegen, "
+        "For **Chaos Redux and every modding tool**: HOI4 Agentic Setup, HOI4 Agent Tools, HOI4 Live Tools, hoi4-imagegen, "
         "the ComfyUI portrait workflows, Agentic HOI4 Modding, and ChaosX itself.\n\n"
         "Press **Report an issue** below (or type `/issue`). One form opens: pick the project and the kind of report, "
         "write what happened, and paste the error text if you have it. ChaosX checks it, looks for duplicates, and "

@@ -567,7 +567,7 @@ def _tier_standings_lines(rows: list[tuple], titles: dict[int, str] | None = Non
 
 ROUTINE_POSTS_WORKER_INITIAL_DELAY_S = 90
 ACTIVITY_WORKER_INITIAL_DELAY_S = 120
-PUBLIC_ASK_REDIRECT = "That one's outside what I cover. Ask me about Chaos Redux, HOI4 modding, or the AI modding workflows: agents, MCP tools, ComfyUI art, 3D units and the mod setup."
+PUBLIC_ASK_REDIRECT = "That one's outside what I cover. Ask me about Chaos Redux, HOI4 modding, or the AI modding workflows: agents, MCP tools, ComfyUI art, 3D units and the Agentic Setup."
 PUBLIC_ASK_DOMAIN_TERMS = {
     "chaos redux", "chaosx", "hoi4", "hearts of iron", "mod", "event", "scenario", "cluster", "mechanic",
     "testing", "playtest", "bug", "balance", "focus", "country", "lore", "zombie", "infection", "outbreak",
@@ -576,7 +576,7 @@ PUBLIC_ASK_DOMAIN_TERMS = {
     "paradox", "clausewitz", "modding", "modder", "workflow", "agent", "agents", "agentic", "vibe coding",
     "vibe-coding", "claude", "claude code", "codex", "cursor", "opencode", "gemini", "chatgpt", "deepseek", "llm",
     "mcp", "comfyui", "lora", "flux", "portrait", "portraits", "3d", "meshy", "tripo", "imagegen", "gfx", "icon",
-    "icons", "localisation", "localization", "mod setup", "agent tools", "server", "discord", "chaos",
+    "icons", "localisation", "localization", "mod setup", "agentic setup", "agent tools", "server", "discord", "chaos",
 }
 # Every wording the scope refusal has had, so a refusal is recognised whatever the model copied.
 SCOPE_REDIRECT_MARKERS = (
@@ -2183,11 +2183,11 @@ MODDING_QUICK_ACTIONS: list[tuple[str, str]] = [
 
 def modding_help_text() -> str:
     """Short, doc-grounded overview of the agentic modding stack, with only the relevant links."""
-    wanted = ("Agent Tools", "Live Tools", "Mod Setup", "Agentic HOI4 Modding", "portrait")
+    wanted = ("Agent Tools", "Live Tools", "Agentic Setup", "Agentic HOI4 Modding", "portrait")
     links = [resource for resource in OFFICIAL_RESOURCES if any(key.lower() in resource.label.lower() for key in wanted)]
     link_block = "\n".join(f"- {resource.label} — {resource.url}" for resource in links)
     return f"""## Agentic HOI4 modding — the pieces
-- **HOI4 Mod Setup** — the desktop app that installs and wires the tooling for you. Start here; it sets everything up in one go instead of hand-installing each part.
+- **HOI4 Agentic Setup** — the desktop app that installs and wires the tooling for you. Start here; it sets everything up in one go instead of hand-installing each part.
 - **HOI4 Agent Tools (MCP)** — the static side. It reads your mod folder so an agent can inspect focus trees, events, scripted GUIs, ideas and map/tech data, and catch script mistakes while you edit.
 - **HOI4 Live Tools (MCP)** — the running-game side. It launches HOI4 in debug, loads a save, fires events, answers popups, advances time and reads the error log back.
 - **Agent skills** — the agent kit bundles these into repeatable workflows instead of one-off prompts.
@@ -13081,7 +13081,7 @@ class IssueFormModal(discord.ui.Modal):
         super().__init__(title="Report an issue")
         self.bot = bot
         self.project = discord.ui.Select(
-            placeholder="Chaos Redux, Mod Setup, Agent Tools, …",
+            placeholder="Chaos Redux, Agentic Setup, Agent Tools, …",
             options=[
                 discord.SelectOption(label=p.name[:100], value=p.key, default=(p.key == (project_key or projects.DEFAULT_KEY)))
                 for p in projects.PROJECTS
@@ -13113,7 +13113,7 @@ class IssueFormModal(discord.ui.Modal):
         self.error_text = discord.ui.TextInput(
             label="Error text / logs (optional)",
             style=discord.TextStyle.paragraph,
-            placeholder="error.log lines, the error message, or Mod Setup's Copy diagnostics output.",
+            placeholder="error.log lines, the error message, or Agentic Setup's Copy diagnostics output.",
             max_length=3500,
             required=False,
         )
@@ -13264,7 +13264,7 @@ def register_commands(bot: ChaosXBot) -> None:
 
     @bot.tree.command(
         name="modding",
-        description="Overview of agentic HOI4 modding: Mod Setup app, MCP servers, skills, portrait workflows.",
+        description="Overview of agentic HOI4 modding: Agentic Setup app, MCP servers, skills, portrait workflows.",
     )
     async def chaosx_modding(interaction: discord.Interaction) -> None:
         # The release list is cached for an hour and warmed at startup; a cold cache waits briefly, never past

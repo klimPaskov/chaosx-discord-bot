@@ -812,7 +812,7 @@ def cluster_questions(items: list[dict[str, Any]], *, min_size: int = 2, min_use
 
 
 _DOC_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("mod-setup", ("mod setup", "setup app", "installer", "install", "diagnostics", "repair", "update →", "provider")),
+    ("mod-setup", ("agentic setup", "mod setup", "setup app", "installer", "install", "diagnostics", "repair", "update →", "provider")),
     ("live-tools", ("live tools", "live-tools", "debug mode", "launch hoi4", "error.log", "save file", "fire event")),
     ("agent-tools", ("agent tools", "agent-tools", "mcp", "focus tree render", "scripted gui", "validate", "map")),
     ("imagegen", ("imagegen", "image gen", "generate image", "icon generation")),

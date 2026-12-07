@@ -74,7 +74,7 @@ OFFICIAL_RESOURCES: tuple[Resource, ...] = (
     ),
     Resource(
         key="hoi4-mod-setup",
-        label="HOI4 Mod Setup (AI-ready mod scaffold)",
+        label="HOI4 Agentic Setup (AI-ready mod scaffold)",
         url="https://github.com/klimPaskov/HOI4-Mod-Setup",
         when="preparing a HOI4 mod for AI-assisted development (desktop app and browser edition)",
     ),

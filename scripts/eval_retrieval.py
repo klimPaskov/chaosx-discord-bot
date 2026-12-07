@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Retrieval quality check: 30 questions, each with the kind of document that must show up in the top results.
 
-Today's index regression (the Mod Setup app was indexed for its manifest but not its source) was invisible because
+Today's index regression (the Agentic Setup app, then called Mod Setup, was indexed for its manifest but not its source) was invisible because
 nothing measured retrieval. Run this after any index change: `python scripts/eval_retrieval.py`. A drop in hit rate
 means the index lost a source, a scope, or a chunking rule — not that the model got worse.
 """
@@ -21,6 +21,7 @@ CASES: list[tuple[str, str]] = [
     ("how does testing work for the mod", "test"),
     ("what is a super event", "event"),
     ("how do I set up hoi4 mod setup", "mod-setup"),
+    ("how do I set up hoi4 agentic setup", "mod-setup"),
     ("codex is not detected on macos", "mod-setup"),
     ("how do focus trees get built", "focus"),
     ("what scenarios exist", "scenario"),

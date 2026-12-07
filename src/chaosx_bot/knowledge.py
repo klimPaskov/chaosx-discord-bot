@@ -419,7 +419,7 @@ class Knowledge:
 
     def search(self, query: str, scope: str = "all", limit: int = 5, show_evidence: bool = False) -> str:
         self.ensure_index()
-        safe_query = _fts_query(query)
+        safe_query = _fts_query(product_alias_query(query))
         conn = connect(self.db_path)
         try:
             params: list[object] = [safe_query]
@@ -535,6 +535,7 @@ class Knowledge:
         cached = _ASK_CONTEXT_CACHE.get(cache_key)
         if cached is not None:
             return cached
+        query = product_alias_query(query)
         rows = self._public_ask_ranked_rows(query, limit)
         # BM25 ordering happily returns a strong document that never mentions the subject: "what is next on
         # the roadmap?" surfaced specs and the bot's own help video while
@@ -700,6 +701,7 @@ class Knowledge:
         are spread across source folders: keyword-stuffed headers otherwise crowd out short, on-topic
         documents.
         """
+        query = product_alias_query(query)
         server_q = _is_server_question(query)
         base_terms = _query_terms(query)
         terms = expand_terms(base_terms)
@@ -1270,6 +1272,24 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
     "mio": ("military_industrial_organisation",),
     "modifier": ("modifiers",),
 }
+
+
+# Products that were renamed: members (and older docs, videos and posts) keep using the old name, while the
+# corpus moves to the new one. A question naming either one retrieves documents that use the other.
+PRODUCT_NAME_ALIASES: tuple[tuple[str, ...], ...] = (
+    ("agentic setup", "mod setup"),  # HOI4 Agentic Setup, formerly HOI4 Mod Setup
+)
+
+
+def product_alias_query(query: str) -> str:
+    """The query plus every other name of a renamed product it mentions (no-op when none is named)."""
+    text = query or ""
+    folded = " " + " ".join(re.findall(r"[a-z0-9]+", text.casefold())) + " "
+    extra: list[str] = []
+    for names in PRODUCT_NAME_ALIASES:
+        if any(f" {name} " in folded for name in names):
+            extra.extend(name for name in names if f" {name} " not in folded and name not in extra)
+    return f"{text} {' '.join(extra)}" if extra else text
 
 
 def expand_terms(terms: list[str]) -> list[str]:

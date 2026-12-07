@@ -23,7 +23,7 @@ THREE_D_LINKS: tuple[tuple[str, str], ...] = (
     ("Tripo Agentic Canvas", "https://github.com/klimPaskov/Agentic-HOI4-Modding/blob/main/docs/3d-canvas.md"),
     ("Effects", "https://github.com/klimPaskov/Agentic-HOI4-Modding/blob/main/docs/3d-effects.md"),
     ("Pipeline reference", "https://github.com/klimPaskov/Agentic-HOI4-Modding/blob/main/.tools/3d_pipeline/README.md"),
-    ("HOI4 Mod Setup", "https://github.com/klimPaskov/HOI4-Mod-Setup/releases/latest"),
+    ("HOI4 Agentic Setup", "https://github.com/klimPaskov/HOI4-Mod-Setup/releases/latest"),
 )
 
 _THREE_D_RE = re.compile(
@@ -43,7 +43,7 @@ def three_d_guide() -> str:
         "most types the rig and the animation clips; the kit picks the clips by measurement, fits the skin, and Blender "
         "writes the game's .mesh and .anim files at vanilla's size. Static models (tanks, planes, ships, buildings, "
         "landmarks) take the same route.\n"
-        "- Install: tick '3D models workflow' in HOI4 Mod Setup. Tripo needs no key; the Meshy key is optional, for "
+        "- Install: tick '3D models workflow' in HOI4 Agentic Setup. Tripo needs no key; the Meshy key is optional, for "
         "users who want Meshy. On macOS (Apple Silicon) and Linux, Setup does not offer 3D yet, so they run the three "
         "commands on the setup page for now. It installs "
         "Blender, uv and the HOI4 mesh add-on for that user only: pinned versions, SHA-256 checked, no admin rights. "

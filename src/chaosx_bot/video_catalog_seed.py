@@ -1,4 +1,8 @@
-"""Snapshot of the channel feeds (2026-11-23) so the catalog works before the first fetch succeeds."""
+"""Snapshot of the channel feeds (2026-11-23) so the catalog works before the first fetch succeeds.
+
+Video titles are kept exactly as YouTube shows them (the setup video is still titled "HOI4 Mod Setup: …"); the
+product itself is now HOI4 Agentic Setup.
+"""
 
 SEED_VIDEOS: tuple[dict, ...] = ({'description': 'Ask your coding agent for a focus icon, an event picture or a flag, and HOI4 Imagegen '
                  "hands back the finished file Hearts of Iron IV loads. It is sized to the game's own "
@@ -7,7 +11,7 @@ SEED_VIDEOS: tuple[dict, ...] = ({'description': 'Ask your coding agent for a fo
                  'HOI4 Imagegen: https://github.com/klimPaskov/hoi4-imagegen-mcp\n'
                  'Latest release: https://github.com/klimPaskov/hoi4-imagegen-mcp/releases/latest\n'
                  'Agentic HOI4 Modding: https://github.com/klimPaskov/Agentic-HOI4-Modding\n'
-                 'HOI4 Mod Setup: https://github.com/klimPaskov/HOI4-Mod-Setup (and its Releases page)\n'
+                 'HOI4 Agentic Setup: https://github.com/klimPaskov/HOI4-Mod-Setup (and its Releases page)\n'
                  'Discord: https://discord.gg/rAXesGcT2t\n'
                  '\n'
                  '0:00 Describe it, get a file the game loads\n'
@@ -21,7 +25,7 @@ SEED_VIDEOS: tuple[dict, ...] = ({'description': 'Ask your coding agent for a fo
                  'Tags:\n'
                  'hoi4 imagegen, hoi4 modding, hoi4 mod tools, hearts of iron 4 modding, hoi4 focus icons, '
                  'hoi4 event pictures, hoi4 ai art, hoi4 gfx, hoi4 mcp, ai image generation, claude code, '
-                 'codex, hoi4 mod setup, agentic hoi4 modding, paradox modding\n'
+                 'codex, hoi4 agentic setup, hoi4 mod setup, agentic hoi4 modding, paradox modding\n'
                  '\n'
                  'Music:\n'
                  '"Fantasia Fantasia" Kevin MacLeod (incompetech.com)\n'
@@ -30,7 +34,7 @@ SEED_VIDEOS: tuple[dict, ...] = ({'description': 'Ask your coding agent for a fo
   'published': '2026-11-05',
   'title': 'HOI4 Imagegen MCP: AI Art Ready for Your HOI4 Mod',
   'video_id': '4ko6f-icwDc'},
- {'description': 'HOI4 Mod Setup gets a Hearts of Iron IV mod ready in minutes: install, start or import a '
+ {'description': 'HOI4 Agentic Setup gets a Hearts of Iron IV mod ready in minutes: install, start or import a '
                  'project, pick your coding tools, and everything your mod needs arrives in one go. Nothing '
                  'changes until you have reviewed it, and you can update, repair or undo at any time.\n'
                  '\n'
@@ -39,13 +43,13 @@ SEED_VIDEOS: tuple[dict, ...] = ({'description': 'Ask your coding agent for a fo
                  'portraits from a photo to HOI4 style, and HOI4 Live Tools for playing the real game. Free '
                  'and open source.\n'
                  '\n'
-                 'HOI4 Mod Setup: https://github.com/klimPaskov/HOI4-Mod-Setup (download from the Releases '
+                 'HOI4 Agentic Setup: https://github.com/klimPaskov/HOI4-Mod-Setup (download from the Releases '
                  'page)\n'
                  'Agentic HOI4 Modding: https://github.com/klimPaskov/Agentic-HOI4-Modding\n'
                  'HOI4 Agent Tools MCP: https://github.com/klimPaskov/hoi4-agent-tools\n'
                  'HOI4 Live Tools: https://github.com/klimPaskov/HOI4-Live-Tools\n'
                  '\n'
-                 '0:00 HOI4 Mod Setup\n'
+                 '0:00 HOI4 Agentic Setup\n'
                  '0:12 Install the basics\n'
                  '0:34 Start a project\n'
                  '1:44 Coding environments and components\n'
@@ -60,7 +64,7 @@ SEED_VIDEOS: tuple[dict, ...] = ({'description': 'Ask your coding agent for a fo
                  '7:14 Docs, download and links\n'
                  '\n'
                  '\n'
-                 'hoi4 mod setup, hoi4 modding, hoi4 mod tools, hearts of iron 4 modding, how to mod hoi4, '
+                 'hoi4 agentic setup, hoi4 mod setup, hoi4 modding, hoi4 mod tools, hearts of iron 4 modding, how to mod hoi4, '
                  'hoi4 mod project, hoi4 focus tree, hoi4 tech tree, hoi4 super events, hoi4 portraits, hoi4 '
                  '3d units, hoi4 live tools, claude code hoi4, open source hoi4 tools, agentic hoi4 modding',
   'published': '2026-10-13',
@@ -94,7 +98,7 @@ SEED_VIDEOS: tuple[dict, ...] = ({'description': 'Ask your coding agent for a fo
                  '\n'
                  'HOI4 Agent Tools MCP: https://github.com/klimPaskov/hoi4-agent-tools\n'
                  'Agentic HOI4 Modding: https://github.com/klimPaskov/Agentic-HOI4-Modding\n'
-                 'HOI4 Mod Setup: https://github.com/klimPaskov/HOI4-Mod-Setup (and its Releases page)\n'
+                 'HOI4 Agentic Setup: https://github.com/klimPaskov/HOI4-Mod-Setup (and its Releases page)\n'
                  '\n'
                  '0:00 Modding without seeing\n'
                  '0:14 Focus trees and tech folders\n'

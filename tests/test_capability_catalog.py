@@ -52,6 +52,10 @@ def test_contributor_skills_rank_below_feature_skills(roots):
     assert any(c.status == "contributor skill" for c in catalog if c.name == "hoi4-mod-setup-testing")
     hits = cc.match(catalog, "how do I test the mod setup app build", limit=5)
     assert hits and hits[0].root == "mod-setup"
+    # Renamed to HOI4 Agentic Setup: the new name and the old one reach the same repository.
+    assert "mod-setup" in cc.repos_named_in("is the agentic setup app safe to run?")
+    assert "mod-setup" in cc.repos_named_in("is the mod setup app safe to run?")
+    assert cc.REPO_NAMES["mod-setup"] == "HOI4 Agentic Setup"
 
 
 def test_heading_preview_is_experimental_but_prose_preview_is_not(roots):
