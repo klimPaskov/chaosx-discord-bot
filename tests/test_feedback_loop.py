@@ -165,8 +165,8 @@ def test_record_issue_parses_gh_output(tmp_path):
                                       channel_id=None, source="auto") == 0
     rows = feedback_loop.issues_to_check(db)
     assert len(rows) == 1 and rows[0]["repo"] == "klimPaskov/HOI4-Mod-Setup" and rows[0]["number"] == 12
-    assert feedback_loop.fixed_dm_text(title="[Bug] Repair hangs", project_name="HOI4 Mod Setup", url="U") == (
-        'Your report "Repair hangs" for HOI4 Mod Setup was fixed: U'
+    assert feedback_loop.fixed_dm_text(title="[Bug] Repair hangs", project_name="HOI4 Agentic Setup", url="U") == (
+        'Your report "Repair hangs" for HOI4 Agentic Setup was fixed: U'
     )
 
 
@@ -232,7 +232,7 @@ def test_gaps_post_lists_dislikes_corrections_and_docs(tmp_path):
     text = feedback_loop.gaps_post_text(facts)
     assert "👎 answers (1)" in text and "switch providers" in text and "no Repair button" in text
     assert "Written corrections (1)" in text and "Holly" in text
-    assert "HOI4 Mod Setup README" in text
+    assert "HOI4 Agentic Setup README" in text
     assert "<@" not in text and len(text) < 1800
 
 

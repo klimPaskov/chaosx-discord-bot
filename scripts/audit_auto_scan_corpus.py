@@ -60,6 +60,7 @@ TOPICS: list[tuple[str, list[str]]] = [
     ("bug report", ["how do I file a {t}?", "where do {t}s go?", "what belongs in a {t}?", "do I need logs for a {t}?", "who triages {t}s?"]),
     ("steam workshop", ["is the mod on the {t}?", "how do I update from the {t}?", "why is the {t} version behind?", "does the {t} include the music?", "can I subscribe on the {t}?"]),
     ("mod setup", ["how do I use the {t} app?", "what does the {t} install?", "why does the {t} fail on launch?", "does the {t} work on linux?", "can the {t} update my mod?"]),
+    ("agentic setup", ["how do I use the {t} app?", "what does the {t} install?", "why does the {t} fail on launch?", "does the {t} work on linux?", "can the {t} update my mod?"]),
     ("MCP server", ["what are the {t}s used for?", "how do I install the {t}?", "which coding client supports the {t}?", "why is the {t} not connecting?", "do {t}s work on mac?"]),
     ("live tools", ["how do I install {t}?", "what can {t} do in game?", "why does {t} fail the selftest?", "does {t} work with ironman saves?", "which clients support {t}?"]),
     ("agent tools", ["what does {t} render?", "how do I register {t}?", "why are {t} previews blank?", "which node version does {t} need?", "can {t} edit localisation?"]),

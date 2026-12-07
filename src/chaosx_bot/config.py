@@ -381,7 +381,7 @@ class Settings(BaseSettings):
     tooling_sync_enabled: bool = Field(
         default=True,
         description=(
-            "Pull the tooling knowledge roots (Agentic HOI4 Modding, Agent Tools, Live Tools, Mod Setup, portraits) "
+            "Pull the tooling knowledge roots (Agentic HOI4 Modding, Agent Tools, Live Tools, Agentic Setup, portraits) "
             "from their branches and re-index the changed roots. Turn off to leave the clones alone."
         ),
     )

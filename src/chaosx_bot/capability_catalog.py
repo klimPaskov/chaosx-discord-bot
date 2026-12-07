@@ -34,7 +34,7 @@ REPO_NAMES = {
     "agentic-modding": "Agentic HOI4 Modding",
     "hoi4-agent-tools": "HOI4 Agent Tools",
     "live-tools": "HOI4 Live Tools",
-    "mod-setup": "HOI4 Mod Setup",
+    "mod-setup": "HOI4 Agentic Setup",
     "comfyui-portraits": "ComfyUI HOI4 portraits",
 }
 
@@ -43,7 +43,7 @@ REPO_ALIASES = {
     "agentic-modding": ("agentic", "agent kit", "the kit", "modding kit", "skills"),
     "hoi4-agent-tools": ("agent tools", "agent-tools", "mcp server", "mcp"),
     "live-tools": ("live tools", "live-tools", "live testing", "playtest"),
-    "mod-setup": ("mod setup", "setup app", "installer", "mod-setup"),
+    "mod-setup": ("agentic setup", "mod setup", "setup app", "installer", "mod-setup"),
     "comfyui-portraits": ("comfyui", "portrait", "portraits", "lora"),
 }
 
@@ -232,7 +232,7 @@ def _skill_entries(name: str, root: Path, repo: str) -> list[Capability]:
         refs = [text] + [_read(p, 40_000) for p in sorted(path.parent.glob("references/*.md"))[:8]]
         implemented = _referenced_paths_exist(root, refs)
         contributor = title.casefold().startswith(slug + "-") or (
-            slug in {"hoi4-mod-setup", "hoi4-agent-tools", "hoi4-live-tools"} and ".agents" in path.parts
+            slug in {"hoi4-mod-setup", "hoi4-agentic-setup", "hoi4-agent-tools", "hoi4-live-tools"} and ".agents" in path.parts
         )
         base = "contributor skill" if contributor else "documented workflow"
         entries.append(

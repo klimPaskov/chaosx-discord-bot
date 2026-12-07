@@ -37,7 +37,7 @@ FETCH_TIMEOUT_SECONDS = 15
 
 # Videos that still exist but show a workflow that has been replaced. Keyed by video id.
 OUTDATED_VIDEOS: dict[str, str] = {
-    "_ES5Dv3L5rs": "the older hand-built agentic workflow from July 2026; HOI4 Mod Setup and the agent tools replaced it",
+    "_ES5Dv3L5rs": "the older hand-built agentic workflow from July 2026; HOI4 Agentic Setup and the agent tools replaced it",
     "pH_VpBs0mIk": "the first version of the AI modding walkthrough (WSL2 and VS Code setup)",
 }
 
@@ -301,16 +301,16 @@ def zero_to_hero_status() -> str:
     if video:
         return (
             f"The current full HOI4 modding tutorial is \"{video.title}\" — {video.url}. It goes from zero to hero: "
-            "installing HOI4 Mod Setup, setting a mod up step by step, and actually building a mod with Hoops "
+            "installing HOI4 Agentic Setup, setting a mod up step by step, and actually building a mod with Hoops "
             "McCann's tools. Recommend it (or its matching chapter) whenever someone wants the full modding "
             "tutorial, and never recommend the outdated videos for setup."
         )
     return (
-        "A new zero-to-hero HOI4 modding tutorial is coming soon: it installs HOI4 Mod Setup, sets a mod up step "
+        "A new zero-to-hero HOI4 modding tutorial is coming soon: it installs HOI4 Agentic Setup, sets a mod up step "
         "by step, and shows how to actually create a mod with Hoops McCann's tools. When someone asks for the full "
         "modding tutorial or how to start modding with AI, say the old full tutorial is outdated and the new one "
         "is coming soon, and meanwhile point to the matching chapter of an up-to-date video (for example the HOI4 "
-        "Mod Setup video). There is no link for the new tutorial yet; never make one up."
+        "Agentic Setup video, still titled HOI4 Mod Setup on YouTube). There is no link for the new tutorial yet; never make one up."
     )
 
 

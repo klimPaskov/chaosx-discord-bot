@@ -91,7 +91,7 @@ TOOL_RELEASES = RoutinePostSpec(
     name="routine_tool_releases",
     label="Tool release announcements",
     description=(
-        "Posts a short announcement in #updates when one of the modding tools (Mod Setup, Agent Tools, Live Tools, "
+        "Posts a short announcement in #updates when one of the modding tools (Agentic Setup, Agent Tools, Live Tools, "
         "hoi4-imagegen, ComfyUI portraits, Agentic HOI4 Modding) publishes a new GitHub release. First run records "
         "the current releases as the baseline and stays quiet."
     ),
@@ -1032,7 +1032,7 @@ Facts (use only these, invent nothing, no pings/mentions):
 Write:
 1. A title line: "**{project_name} {release.get('tag')}**".
 2. Two to four bullets of what changed for users, from the release notes only (no file paths, no internal refactors).
-3. One closing line: update through HOI4 Mod Setup (or the tool's usual update path), the link, and that questions go
+3. One closing line: update through HOI4 Agentic Setup (or the tool's usual update path), the link, and that questions go
    to the help center.
 
 Keep it under {max_chars} characters, plain Discord markdown, no pings, no promises."""

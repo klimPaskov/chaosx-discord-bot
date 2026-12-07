@@ -245,7 +245,7 @@ CASES: list[tuple[str, dict, str]] = [
     ("ideas", {}, "member"),
     ("event-idea", {}, "member"),
     ("issue", {}, "member"),
-    ("issue", {"project": C("HOI4 Mod Setup", "mod-setup"), "issue_type": C("Bug", "bug")}, "member"),
+    ("issue", {"project": C("HOI4 Agentic Setup", "mod-setup"), "issue_type": C("Bug", "bug")}, "member"),
     ("playtest schedule", {"request": "Test Fury next Saturday 8pm for 90 minutes in voice, latest build"}, "owner"),
     ("playtest report", {"observation": "Smoke test observation, ignore.", "event_id": "1"}, "member"),
     ("playtest summary", {"limit": 3}, "member"),

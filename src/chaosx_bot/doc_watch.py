@@ -2,7 +2,7 @@
 
 * One post in #skills-tools-workflows, made once by the bot and found again by its stored id (or its title).
 * Every hour the watcher compares the kit's 3D pages (in the hourly-pulled tooling clone), the kit's motion-library
-  releases and HOI4 Mod Setup's latest release with what it saw last time. When something changed, the model
+  releases and HOI4 Agentic Setup's latest release with what it saw last time. When something changed, the model
   decides whether users need to know and writes one plain dated line from the change itself; the post is edited
   (never re-posted) with that "Update" line. The first run only records a baseline.
 """
@@ -77,7 +77,7 @@ def post_body() -> str:
         "the kit picks the clips, fits the skin and Blender writes the game's `.mesh` and `.anim` files. Tanks, "
         "planes, ships and buildings go the same way.\n\n"
         "**Install**\n"
-        "- Tick **3D models workflow** in HOI4 Mod Setup. Tripo needs no key; add a Meshy key only if you want to use Meshy.\n"
+        "- Tick **3D models workflow** in HOI4 Agentic Setup. Tripo needs no key; add a Meshy key only if you want to use Meshy.\n"
         "- macOS (Apple Silicon) and Linux: Setup doesn't offer 3D there yet, so run the three commands on the setup page for now.\n"
         "- Blender, uv and the HOI4 mesh add-on install for your user only: pinned, checksum-verified, no admin.\n"
         "- Stuck? Run `doctor.py` first. Each FAIL line says the fix.\n\n"
@@ -147,7 +147,7 @@ def _get_json(url: str) -> Any:
 
 
 def release_items() -> dict[str, str]:
-    """Motion-library releases of the kit and the latest HOI4 Mod Setup release (its notes), as text items."""
+    """Motion-library releases of the kit and the latest HOI4 Agentic Setup release (its notes), as text items."""
     items: dict[str, str] = {}
     try:
         releases = _get_json(KIT_RELEASES_API)
@@ -237,7 +237,7 @@ UPDATE_SYSTEM = (
     "You keep one Discord forum post about the Agentic HOI4 Modding kit's 3D unit workflow current. You get the "
     "changes to the kit's 3D pages and releases. Decide whether a user of the workflow needs to know about them: for "
     "example shared Tripo Canvas links published, the Tripo API route added, a new humanoid motion library release, "
-    "HOI4 Mod Setup changing its 3D steps, a type newly proven, install steps or supported versions changing. Wording, "
+    "HOI4 Agentic Setup changing its 3D steps, a type newly proven, install steps or supported versions changing. Wording, "
     "typo, internal test-log or calibration changes do not count. Reply with JSON only: "
     '{"user_facing": true|false, "update": "one plain sentence, at most 220 characters"}. The sentence states only '
     "what the change itself says, in plain words, no hype, no promises; include a link only if the change adds one. "

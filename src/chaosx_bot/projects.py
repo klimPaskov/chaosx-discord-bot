@@ -22,7 +22,7 @@ class Project:
 
 PROJECTS: tuple[Project, ...] = (
     Project("chaos-redux", "Chaos Redux (the mod)", "klimPaskov/Chaos-Redux", "mod", "Relevant error.log lines", announce_releases=False),
-    Project("mod-setup", "HOI4 Mod Setup", "klimPaskov/HOI4-Mod-Setup", "tool", "Error text or Copy diagnostics output"),
+    Project("mod-setup", "HOI4 Agentic Setup", "klimPaskov/HOI4-Mod-Setup", "tool", "Error text or Copy diagnostics output"),
     Project("agent-tools", "HOI4 Agent Tools (MCP)", "klimPaskov/hoi4-agent-tools", "tool", "Error text or the agent's tool output"),
     Project("live-tools", "HOI4 Live Tools (MCP)", "klimPaskov/HOI4-Live-Tools", "tool", "Error text or the agent's tool output"),
     Project("imagegen", "hoi4-imagegen (MCP)", "klimPaskov/hoi4-imagegen-mcp", "tool", "Error text or the agent's tool output"),
