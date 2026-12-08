@@ -19,6 +19,7 @@ API key, no login, nothing to rotate.
 
 from __future__ import annotations
 
+import asyncio
 import email.utils
 import html
 import json
@@ -402,7 +403,8 @@ async def poll(
             fetcher = _fetch_for(source, fetch)
             for url in feed_urls(source):
                 try:
-                    fetched = parse_feed(fetcher(url), source)
+                    # Socket work runs in a thread: a slow feed must never stall the gateway's event loop.
+                    fetched = parse_feed(await asyncio.to_thread(fetcher, url), source)
                 except Exception as exc:  # network, HTTP error, bad XML: try the next mirror, then report
                     errors.append(f"{type(exc).__name__}: {exc}")
                     continue
