@@ -20,10 +20,12 @@ API key, no login, nothing to rotate.
 from __future__ import annotations
 
 import asyncio
+import base64
 import email.utils
 import html
 import json
 import re
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -186,11 +188,8 @@ def feed_urls(source: Source) -> list[str]:
     """The feed URL(s) to try for a source, in order: mirrors exist because Reddit moves its RSS around."""
     if source.platform == "youtube":
         return [f"https://www.youtube.com/feeds/videos.xml?channel_id={source.key}"]
-    if source.platform == "reddit":
-        return [
-            f"https://www.reddit.com/user/{source.key}/submitted/.rss",
-            f"https://old.reddit.com/user/{source.key}/submitted/.rss",
-        ]
+    # Reddit has no feed URL any more (its public .rss was retired and anonymous requests are refused): it goes
+    # through fetch_reddit_items with an app credential instead.
     if source.platform == "bluesky":
         return [f"https://bsky.app/profile/{source.key}/rss"]
     return [source.key]
@@ -213,6 +212,94 @@ def _fetch_for(source: Source, fetch: Fetch | None) -> Callable[[str], str]:
         return fetch_text(url, ua)
 
     return _get
+
+
+# --- Reddit ------------------------------------------------------------------------------------------------
+
+# Reddit retired its public .rss feeds (late 2026) and answers 403/429 to anonymous clients, so posts come from the
+# API with app-only ("client_credentials") auth: a script app's client id + secret, no password, 100 req/min.
+REDDIT_TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
+REDDIT_API_ROOT = "https://oauth.reddit.com"
+
+
+@dataclass(frozen=True)
+class RedditAuth:
+    client_id: str
+    client_secret: str
+    user_agent: str = "ChaosX/1.0 (by /u/KlimPaskov)"
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.client_id and self.client_secret)
+
+
+def reddit_token(auth: RedditAuth, opener: Callable[..., Any] = urllib.request.urlopen) -> str:
+    """App-only OAuth token. Raises with Reddit's own message when the credential is wrong."""
+    credentials = base64.b64encode(f"{auth.client_id}:{auth.client_secret}".encode()).decode()
+    request = urllib.request.Request(
+        REDDIT_TOKEN_URL,
+        data=urllib.parse.urlencode({"grant_type": "client_credentials"}).encode(),
+        headers={
+            "Authorization": f"Basic {credentials}",
+            "User-Agent": auth.user_agent,
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+    )
+    with opener(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+        payload = json.loads(response.read().decode("utf-8", errors="replace"))
+    token = str(payload.get("access_token") or "")
+    if not token:
+        raise RuntimeError(f"Reddit refused the app credential: {payload.get('message') or payload}")
+    return token
+
+
+def parse_reddit_listing(payload: dict[str, Any], source: Source) -> list[Item]:
+    """`/user/<name>/submitted` listing -> posts only (t3); comments (t1) and self-promo-free fields are skipped."""
+    children = ((payload or {}).get("data") or {}).get("children") or []
+    items: list[Item] = []
+    for child in children:
+        if not isinstance(child, dict) or child.get("kind") != "t3":
+            continue
+        data = child.get("data") or {}
+        post_id = str(data.get("id") or "")
+        title = str(data.get("title") or "").strip()
+        permalink = str(data.get("permalink") or "")
+        if not post_id or not title or not permalink:
+            continue
+        created = data.get("created_utc")
+        published = ""
+        if isinstance(created, (int, float)):
+            published = datetime.fromtimestamp(created, timezone.utc).isoformat(timespec="seconds")
+        body = str(data.get("selftext") or "")
+        link = str(data.get("url_overridden_by_dest") or data.get("url") or "")
+        if not body and link and str(data.get("post_hint") or "") != "self":
+            body = link  # a link post: the destination is the readable bit
+        subreddit = str(data.get("subreddit_name_prefixed") or (f"r/{data['subreddit']}" if data.get("subreddit") else ""))
+        thumbnail = str(data.get("thumbnail") or "")
+        items.append(
+            Item(
+                source=source.id,
+                platform=source.platform,
+                item_id=post_id,
+                title=title,
+                url=f"https://www.reddit.com{permalink}",
+                published=published,
+                body=body,
+                thumbnail=thumbnail if thumbnail.startswith("http") else "",
+                extra=subreddit or source.name,
+            )
+        )
+    return items
+
+
+def fetch_reddit_items(source: Source, auth: RedditAuth, limit: int = FEED_LIMIT) -> list[Item]:
+    """A user's newest posts through the OAuth API (works from hosts Reddit blocks for scraping)."""
+    token = reddit_token(auth)
+    url = f"{REDDIT_API_ROOT}/user/{source.key}/submitted?limit={max(1, min(limit, 100))}&raw_json=1"
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "User-Agent": auth.user_agent})
+    with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+        payload = json.loads(response.read().decode("utf-8", errors="replace"))
+    return parse_reddit_listing(payload, source)
 
 
 # --- parsing -------------------------------------------------------------------------------------------------
@@ -390,6 +477,8 @@ async def poll(
     now: datetime | None = None,
     backfill: int = 20,
     limit: int = FEED_LIMIT,
+    reddit: RedditAuth | None = None,
+    reddit_fetch: Callable[..., list[Item]] = fetch_reddit_items,
 ) -> tuple[list[Item], list[str]]:
     """Fetch every source, record new items, and return the ones to post (oldest first, not yet marked)."""
     now = now or datetime.now(timezone.utc)
@@ -400,16 +489,26 @@ async def poll(
         for source in sources:
             fetched: list[Item] = []
             errors: list[str] = []
-            fetcher = _fetch_for(source, fetch)
-            for url in feed_urls(source):
-                try:
-                    # Socket work runs in a thread: a slow feed must never stall the gateway's event loop.
-                    fetched = parse_feed(await asyncio.to_thread(fetcher, url), source)
-                except Exception as exc:  # network, HTTP error, bad XML: try the next mirror, then report
-                    errors.append(f"{type(exc).__name__}: {exc}")
-                    continue
-                if fetched:
-                    break
+            if source.platform == "reddit":
+                # Reddit retired its public .rss feeds; only an app credential still returns posts.
+                if reddit is None or not reddit.configured:
+                    fetched, errors = [], ["Reddit needs CHAOSX_REDDIT_CLIENT_ID/SECRET (public feeds are retired)"]
+                else:
+                    try:
+                        fetched = await asyncio.to_thread(reddit_fetch, source, reddit, limit)
+                    except Exception as exc:  # bad credential, rate limit, network …
+                        fetched, errors = [], [f"{type(exc).__name__}: {exc}"]
+            else:
+                fetcher = _fetch_for(source, fetch)
+                for url in feed_urls(source):
+                    try:
+                        # Socket work runs in a thread: a slow feed must never stall the gateway's event loop.
+                        fetched = parse_feed(await asyncio.to_thread(fetcher, url), source)
+                    except Exception as exc:  # network, HTTP error, bad XML: try the next mirror, then report
+                        errors.append(f"{type(exc).__name__}: {exc}")
+                        continue
+                    if fetched:
+                        break
             if not fetched:
                 note = f"{source.id}: no items ({'; '.join(errors) or 'empty feed'})"
                 notes.append(note)
@@ -497,6 +596,10 @@ def render_embed(item: Item, *, body_chars: int = 400) -> dict[str, Any]:
 
 __all__ = [
     "DEFAULT_SOURCES",
+    "RedditAuth",
+    "fetch_reddit_items",
+    "parse_reddit_listing",
+    "reddit_token",
     "Item",
     "Source",
     "feed_urls",

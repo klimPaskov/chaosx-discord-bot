@@ -85,7 +85,7 @@ def test_sources_are_config_driven_and_default_to_the_chaos_redux_channel():
     assert social_feed.parse_sources("") == []
 
 
-def test_each_platform_parses_and_reddit_comments_are_dropped():
+def test_each_platform_parses():
     youtube = social_feed.parse_youtube(YT, social_feed.Source("youtube", "UC1", "YouTube"))
     assert [i.item_id for i in youtube] == ["new", "old"]
     assert youtube[0].url == "https://www.youtube.com/watch?v=new"
@@ -93,14 +93,57 @@ def test_each_platform_parses_and_reddit_comments_are_dropped():
     assert youtube[0].published.startswith("2026-12-07")
     assert "chapter line" in youtube[0].body
 
-    reddit = social_feed.parse_reddit(REDDIT, social_feed.Source("reddit", "someone", "Reddit"))
-    assert [(i.item_id, i.title, i.extra) for i in reddit] == [("aaa", "My HOI4 post", "r/hoi4")]
-    assert reddit[0].body == "Body & more"
-
     bluesky = social_feed.parse_rss(BLUESKY, social_feed.Source("bluesky", "x", "Bluesky"))
     assert [(i.item_id, i.title, i.published.startswith("2026-12-01")) for i in bluesky] == [
         ("at://did:plc:x/app.bsky.feed.post/1", "Hello modding", True)
     ]
+
+
+REDDIT_LISTING = {
+    "data": {
+        "children": [
+            {
+                "kind": "t3",
+                "data": {
+                    "id": "abc123",
+                    "title": "I made a HOI4 focus tree with an AI agent",
+                    "permalink": "/r/hoi4/comments/abc123/i_made_a_hoi4_focus_tree/",
+                    "created_utc": 1796000000,
+                    "selftext": "Here is how it went.",
+                    "subreddit_name_prefixed": "r/hoi4",
+                    "thumbnail": "https://b.thumbs.redditmedia.com/x.jpg",
+                },
+            },
+            {
+                "kind": "t3",
+                "data": {
+                    "id": "def456",
+                    "title": "Video devlog",
+                    "permalink": "/r/hoi4/comments/def456/video_devlog/",
+                    "created_utc": 1796000600,
+                    "selftext": "",
+                    "url_overridden_by_dest": "https://www.youtube.com/watch?v=x",
+                    "subreddit_name_prefixed": "r/hoi4",
+                    "thumbnail": "self",
+                },
+            },
+            {"kind": "t1", "data": {"id": "zzz", "body": "a comment"}},
+            {"kind": "more", "data": {"count": 3}},
+        ]
+    }
+}
+
+
+def test_reddit_listing_keeps_posts_only_and_reads_dates_and_links():
+    items = social_feed.parse_reddit_listing(REDDIT_LISTING, social_feed.Source("reddit", "KlimPaskov", "Reddit"))
+    assert [i.item_id for i in items] == ["abc123", "def456"]
+    first, second = items
+    assert first.url == "https://www.reddit.com/r/hoi4/comments/abc123/i_made_a_hoi4_focus_tree/"
+    assert first.body == "Here is how it went."
+    assert first.extra == "r/hoi4" and first.thumbnail.startswith("https://")
+    assert first.published.startswith("2025-11-30") or first.published.startswith("2026")
+    assert second.body == "https://www.youtube.com/watch?v=x"  # a link post shows its destination
+    assert second.thumbnail == ""  # "self"/"default" thumbnails are not images
 
 
 def test_first_poll_archives_the_newest_items_then_each_item_posts_exactly_once(tmp_path: Path):
@@ -132,6 +175,41 @@ def test_first_poll_archives_the_newest_items_then_each_item_posts_exactly_once(
     asyncio.run(run())
 
 
+def test_reddit_source_uses_the_app_credential_and_says_so_when_it_is_missing(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite")
+    reddit = social_feed.Source("reddit", "KlimPaskov", "Reddit")
+    auth = social_feed.RedditAuth("id", "secret")
+    calls: list[tuple] = []
+
+    def fake_reddit(source, credentials, limit):
+        calls.append((source.key, credentials.client_id, limit))
+        return social_feed.parse_reddit_listing(REDDIT_LISTING, source)
+
+    async def run():
+        await store.init()
+        ready, notes = await social_feed.poll(store, [reddit], None, backfill=5, reddit=auth,
+                                              reddit_fetch=fake_reddit)
+        assert [i.item_id for i in ready] == ["abc123", "def456"]
+        assert calls == [("KlimPaskov", "id", 50)]
+        assert not any("CH" in n for n in notes)
+
+        # no credential configured -> one honest note, no scraping attempt, no exception
+        dead, notes = await social_feed.poll(store, [social_feed.Source("reddit", "Other", "Reddit")], None,
+                                             backfill=5, reddit=social_feed.RedditAuth("", ""),
+                                             reddit_fetch=fake_reddit)
+        assert dead == []
+        assert notes and "CHAOSX_REDDIT_CLIENT_ID" in notes[0]
+
+        # a bad credential is reported, and the other sources of the round still run
+        def boom(source, credentials, limit):
+            raise RuntimeError("Reddit refused the app credential: Unauthorized")
+
+        ready2, notes2 = await social_feed.poll(store, [reddit, social_feed.Source("bluesky", "x", "Bluesky")],
+                                               lambda url, headers: BLUESKY, backfill=0, reddit=auth,
+                                               reddit_fetch=boom)
+        assert any("Unauthorized" in n for n in notes2)
+
+
 def test_backfill_zero_only_records_the_existing_archive(tmp_path: Path):
     store = Store(tmp_path / "db.sqlite")
     source = social_feed.Source("youtube", "UC1", "YouTube")
@@ -151,21 +229,21 @@ def test_backfill_zero_only_records_the_existing_archive(tmp_path: Path):
 
 def test_a_failing_source_never_stops_the_others(tmp_path: Path):
     store = Store(tmp_path / "db.sqlite")
-    good = social_feed.Source("bluesky", "x", "Bluesky")
-    bad = social_feed.Source("reddit", "nobody", "Reddit")
+    good = social_feed.Source("bluesky", "works", "Bluesky")
+    bad = social_feed.Source("bluesky", "broken", "Bluesky")
 
     def fetch(url: str, headers: dict) -> str:
-        if "reddit" in url:
-            raise RuntimeError("HTTP Error 429: Too Many Requests")
+        if "broken" in url:
+            raise RuntimeError("HTTP Error 502: Bad Gateway")
         return BLUESKY
 
     async def run():
         await store.init()
         ready, notes = await social_feed.poll(store, [bad, good], fetch, backfill=5)
         assert [i.platform for i in ready] == ["bluesky"]
-        assert any(n.startswith("reddit:nobody: no items") and "429" in n for n in notes)
-        failed, _ = await social_feed.poll(store, [bad], fetch, backfill=5)
-        assert failed == []  # a dead source posts nothing and is retried next round, not crash-looping
+        assert any(n.startswith("bluesky:broken: no items") and "502" in n for n in notes)
+        failed, notes2 = await social_feed.poll(store, [bad], fetch, backfill=5)
+        assert failed == [] and notes2  # a dead source posts nothing and is retried next round
 
     asyncio.run(run())
 

@@ -306,6 +306,13 @@ class Settings(BaseSettings):
     social_feed_body_chars: int = Field(
         default=400, ge=0, le=1500, description="Characters of each post's own text shown in its embed"
     )
+    reddit_client_id: str = Field(
+        default="", description="Reddit 'script' app client id for app-only OAuth (reddit:<username> social sources)"
+    )
+    reddit_client_secret: str = Field(default="", repr=False, description="Reddit app secret")
+    reddit_user_agent: str = Field(
+        default="ChaosX/1.0 (by /u/KlimPaskov)", description="User-Agent Reddit asks clients to identify themselves with"
+    )
     auto_issue_enabled: bool = Field(
         default=True,
         description="File GitHub issues autonomously when a support conversation shows a real bug (auto_issues.py)",

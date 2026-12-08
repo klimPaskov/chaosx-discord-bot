@@ -3365,8 +3365,11 @@ class ChaosXBot(discord.Client):
         if not self.settings.social_feed_channel_id:
             return {"sources": 0, "ready": 0, "posted": 0, "notes": ["no channel configured"]}
         sources = social_feed.parse_sources(self.settings.social_feed_sources)
+        reddit = social_feed.RedditAuth(
+            self.settings.reddit_client_id, self.settings.reddit_client_secret, self.settings.reddit_user_agent
+        )
         items, notes = await social_feed.poll(
-            self.store, sources, fetch, backfill=self.settings.social_feed_backfill
+            self.store, sources, fetch, backfill=self.settings.social_feed_backfill, reddit=reddit
         )
         result: dict[str, Any] = {"sources": len(sources), "ready": len(items), "posted": 0, "notes": notes}
         if not items:
