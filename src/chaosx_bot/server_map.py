@@ -53,7 +53,7 @@ WELCOME = Channel(1395470053574574202, "👋┃welcome", "New member reception."
 
 RULES = Channel(1395464062367698974, "📕┃rules", "Server rules.")
 ANNOUNCEMENTS = Channel(1395467364916662392, "🔔┃announcements", "Official announcements.", "announcement")
-INFO = Channel(1396027815786188890, "ℹ️┃info", "Server and project information.")
+INFO = Channel(1396027815786188890, "ℹ️┃info", "Server and project info.")
 COMMITS = Channel(
     1411735816975421640,
     "👾┃git-commits",
@@ -62,13 +62,13 @@ COMMITS = Channel(
 # #git-commits is opt-in (Hoops, 2026-12-07): @everyone cannot view it, this role can. Nobody is given it automatically;
 # members tick "Git commits" in Channels & Roles (an onboarding prompt that is not part of the join flow).
 COMMITS_ROLE_ID = 1579458318504558632
-UPDATES = Channel(1516054706286235768, "⭐┃updates", "Updates: mod and tool releases, devlogs, workflow changes.")
+UPDATES = Channel(1516054706286235768, "⭐┃updates", "Mod and tool releases, devlogs, workflow changes.")
 # Hoops' posts from everywhere else, pulled in by social_feed.py (2026-12-08). Opt-in like #git-commits: @everyone
 # cannot view it, the "Social posts" role can, and members tick it in Channels & Roles -> Optional channels.
 SOCIAL_POSTS = Channel(
     1579787077665427506,
     "📡┃social-posts",
-    "Hoops' posts elsewhere (YouTube, Reddit and more); opt in via Channels & Roles.",
+    "Hoops' posts elsewhere; opt in via Channels & Roles.",
 )
 SOCIAL_POSTS_ROLE_ID = 1579788037733355601
 
@@ -78,24 +78,24 @@ MEMES = Channel(1395467818761453649, "😂┃memes-images-links", "Chaos Redux/H
 INTRODUCTIONS = Channel(1523951448063479930, "🙋🏻‍♂️┃introduce-yourself", "Introduce yourself.")
 
 EVENT_IDEAS = Channel(
-    1395464994639839356, "💡┃event-ideas", "Event ideas forum, one idea per post (`/event-idea`).", "forum"
+    1395464994639839356, "💡┃event-ideas", "One idea per post (`/event-idea`).", "forum"
 )
 SUGGESTIONS = Channel(
-    1395465288698298479, "🤔┃general-suggestions", "Suggestions for the mod, the tools or the server (`/suggestion`)."
+    1395465288698298479, "🤔┃general-suggestions", "Suggestions for the mod, tools or server (`/suggestion`)."
 )
 ISSUES = Channel(
     1490285093955309850,
     "⚠️┃issues",
-    "Bugs and requests for the mod or any tool: **Report an issue** / `/issue`.",
+    "Bugs and requests: **Report an issue** / `/issue`.",
 )
-TESTING = Channel(1515282653736079381, "🔎┃testers-hub", "Testing queue (`/playtest queue`) and playtest reports.")
+TESTING = Channel(1515282653736079381, "🔎┃testers-hub", "Testing queue (`/playtest queue`) and reports.")
 
 HELP_CENTER = Channel(
     1576569379028598914,
     "🆘┃help-center",
-    "**Help center: ask anything, no mention needed.** Tools, setup, workflow, the mod, the server.",
+    "**Ask anything, no mention needed.** Tools, setup, workflow, the mod, the server.",
 )
-VIBE_CODING = Channel(1507115022537461861, "💻┃vibe-coding-general", "Vibe-coding and development discussion.")
+VIBE_CODING = Channel(1507115022537461861, "💻┃vibe-coding-general", "Vibe-coding and dev discussion.")
 SKILLS_FORUM = Channel(1564173204858085480, "🧙‍♂️┃skills-tools-workflows", "Skills, tools and workflows forum.", "forum")
 MODDING_IDEAS = Channel(1524417325988577352, "💩┃modding-ideas-challenges", "Modding ideas and challenges.", "forum")
 # Modding jam: a role-gated category (Hoops, 2026-11-29). Everyone in the server on 2026-11-29 got the
