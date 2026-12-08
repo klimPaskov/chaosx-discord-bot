@@ -206,5 +206,5 @@ def test_the_channel_and_the_feed_are_wired_in_settings_and_server_map():
     assert channel.name == "📡┃social-posts"
     information = server_map.GUIDE_SECTIONS[1].channels
     assert information.index(channel) == information.index(server_map.COMMITS) + 1  # right below #git-commits
-    assert "opt in" in channel.purpose  # hidden by default, like #git-commits
+    assert "hide it in Channels & Roles" in channel.purpose  # visible by default, opt-out by role
     assert server_map.SOCIAL_POSTS_ROLE_ID == 1579788037733355601

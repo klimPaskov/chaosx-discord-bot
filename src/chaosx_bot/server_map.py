@@ -63,12 +63,13 @@ COMMITS = Channel(
 # members tick "Git commits" in Channels & Roles (an onboarding prompt that is not part of the join flow).
 COMMITS_ROLE_ID = 1579458318504558632
 UPDATES = Channel(1516054706286235768, "⭐┃updates", "Mod and tool releases, devlogs, workflow changes.")
-# Hoops' posts from everywhere else, pulled in by social_feed.py (2026-12-08). Opt-in like #git-commits: @everyone
-# cannot view it, the "Social posts" role can, and members tick it in Channels & Roles -> Optional channels.
+# Hoops' posts from everywhere else, pulled in by social_feed.py (2026-12-08). Visible to @everyone by default
+# (Hoops: "make the channel visible for all users, they can later make it invisible"); the "No social posts" role
+# denies View, so ticking it in Channels & Roles -> Optional channels hides the channel again.
 SOCIAL_POSTS = Channel(
     1579787077665427506,
     "📡┃social-posts",
-    "Hoops' posts elsewhere; opt in via Channels & Roles.",
+    "Hoops' posts elsewhere; hide it in Channels & Roles.",
 )
 SOCIAL_POSTS_ROLE_ID = 1579788037733355601
 
