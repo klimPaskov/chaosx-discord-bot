@@ -63,6 +63,14 @@ COMMITS = Channel(
 # members tick "Git commits" in Channels & Roles (an onboarding prompt that is not part of the join flow).
 COMMITS_ROLE_ID = 1579458318504558632
 UPDATES = Channel(1516054706286235768, "⭐┃updates", "Updates: mod and tool releases, devlogs, workflow changes.")
+# Hoops' posts from everywhere else, pulled in by social_feed.py (2026-12-08). Opt-in like #git-commits: @everyone
+# cannot view it, the "Social posts" role can, and members tick it in Channels & Roles -> Optional channels.
+SOCIAL_POSTS = Channel(
+    1579787077665427506,
+    "📡┃social-posts",
+    "Hoops' posts elsewhere (YouTube, Reddit and more); opt in via Channels & Roles.",
+)
+SOCIAL_POSTS_ROLE_ID = 1579788037733355601
 
 GENERAL = Channel(1395459672055480344, "💬┃jazz-and-conversation", "General Chaos Redux conversation.")
 LORE = Channel(1395469248440045761, "📖┃mod-lore", "Mod lore and event connections.")
@@ -122,7 +130,7 @@ CATEGORY_MISC = 1395467543094886411
 
 GUIDE_SECTIONS: tuple[Section, ...] = (
     Section(None, "Start", (WELCOME,)),
-    Section(CATEGORY_INFORMATION, "Information", (RULES, ANNOUNCEMENTS, INFO, COMMITS, UPDATES)),
+    Section(CATEGORY_INFORMATION, "Information", (RULES, ANNOUNCEMENTS, INFO, COMMITS, SOCIAL_POSTS, UPDATES)),
     # Help center sits under Community, right below introduce-yourself (Hoops 2026-12-05).
     Section(CATEGORY_COMMUNITY, "Community", (GENERAL, LORE, MEMES, INTRODUCTIONS, HELP_CENTER)),
     Section(CATEGORY_SUGGESTIONS, "Suggestions", (EVENT_IDEAS, SUGGESTIONS, ISSUES, TESTING)),

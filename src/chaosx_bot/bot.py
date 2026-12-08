@@ -387,6 +387,7 @@ from . import projects
 from . import community_vote
 from . import doc_watch
 from . import commit_feed
+from . import social_feed
 from . import topic_guides
 from . import auto_issues
 from . import feedback_loop
@@ -3358,6 +3359,45 @@ class ChaosXBot(discord.Client):
                 print(f"[commit-feed] round failed: {type(exc).__name__}: {exc}", flush=True)
             await asyncio.sleep(max(60, int(self.settings.commit_feed_poll_seconds)))
 
+    # ------------------------------------------------------------------ #social-posts feed (social_feed.py)
+    async def run_social_feed_once(self, fetch: Any = None) -> dict[str, Any]:
+        """One poll: post every new item from each social source, oldest first, and mark it posted."""
+        if not self.settings.social_feed_channel_id:
+            return {"sources": 0, "ready": 0, "posted": 0, "notes": ["no channel configured"]}
+        sources = social_feed.parse_sources(self.settings.social_feed_sources)
+        items, notes = await social_feed.poll(
+            self.store, sources, fetch, backfill=self.settings.social_feed_backfill
+        )
+        result: dict[str, Any] = {"sources": len(sources), "ready": len(items), "posted": 0, "notes": notes}
+        if not items:
+            return result
+        channel: Any = self.get_channel(self.settings.social_feed_channel_id) or await self.fetch_channel(
+            self.settings.social_feed_channel_id
+        )
+        embeds = [
+            social_feed.render_embed(item, body_chars=self.settings.social_feed_body_chars) for item in items
+        ]
+        by_embed = dict(zip((id(e) for e in embeds), items))
+        for group in social_feed.pack_messages(embeds):
+            await channel.send(
+                embeds=[discord.Embed.from_dict(e) for e in group], allowed_mentions=discord.AllowedMentions.none()
+            )
+            sent = [by_embed[id(e)] for e in group]
+            await social_feed.mark_posted(self.store, sent)
+            result["posted"] += len(sent)
+        return result
+
+    async def _social_feed_loop(self) -> None:
+        await asyncio.sleep(150)  # after the startup work
+        while not self.is_closed():
+            try:
+                result = await self.run_social_feed_once()
+                if result["posted"] or result["notes"]:
+                    print(f"[social-feed] {result}", flush=True)
+            except Exception as exc:  # noqa: BLE001 - a network or Discord hiccup must not end the loop
+                print(f"[social-feed] round failed: {type(exc).__name__}: {exc}", flush=True)
+            await asyncio.sleep(max(300, int(self.settings.social_feed_poll_seconds)))
+
     async def on_guild_emojis_update(self, guild: discord.Guild, before: Any, after: Any) -> None:
         """Hoops adding or removing an icon takes effect without a restart."""
         custom_emoji.refresh()
@@ -3394,6 +3434,12 @@ class ChaosXBot(discord.Client):
             getattr(self, "_commit_feed_task", None) is None or self._commit_feed_task.done()
         ):
             self._commit_feed_task = asyncio.create_task(self._commit_feed_loop(), name="chaosx-commit-feed")
+        if (
+            self.settings.social_feed_enabled
+            and self.settings.social_feed_channel_id
+            and (getattr(self, "_social_feed_task", None) is None or self._social_feed_task.done())
+        ):
+            self._social_feed_task = asyncio.create_task(self._social_feed_loop(), name="chaosx-social-feed")
         if self._activity_task is None or self._activity_task.done():
             asyncio.create_task(self.start_voice_chat(), name="chaosx-voice-start")
             self._activity_task = asyncio.create_task(

@@ -7,6 +7,7 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from . import commit_feed
+from . import social_feed
 from .cost import DEFAULT_PRICING
 
 
@@ -284,6 +285,26 @@ class Settings(BaseSettings):
     )
     commit_feed_max_lines: int = Field(
         default=8, ge=1, le=25, description="Commit lines per repo in one post; the rest become '…and N earlier'"
+    )
+    social_feed_enabled: bool = Field(
+        default=True,
+        description="Mirror Hoops' posts from YouTube, Reddit, Bluesky and any RSS feed into #social-posts (social_feed.py)",
+    )
+    social_feed_channel_id: int = Field(default=1579787077665427506, description="#social-posts")
+    social_feed_sources: str = Field(
+        default=social_feed.DEFAULT_SOURCES,
+        description="Comma-separated platform:key=Label sources the social feed follows "
+        "(youtube:<channel id>, reddit:<username>, bluesky:<handle>, rss:<feed url>)",
+    )
+    social_feed_poll_seconds: int = Field(default=900, ge=300, description="How often the social feed polls its sources")
+    social_feed_backfill: int = Field(
+        default=20,
+        ge=0,
+        le=50,
+        description="How many of a newly added source's newest posts to publish on its first poll (0 = only new ones)",
+    )
+    social_feed_body_chars: int = Field(
+        default=400, ge=0, le=1500, description="Characters of each post's own text shown in its embed"
     )
     auto_issue_enabled: bool = Field(
         default=True,
