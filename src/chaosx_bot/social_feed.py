@@ -25,6 +25,7 @@ import email.utils
 import html
 import json
 import re
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -36,8 +37,8 @@ from .commit_feed import pack_messages  # one embed packer for every feed in the
 
 Fetch = Callable[[str, dict[str, str]], str]
 
-# The Chaos Redux YouTube channel. Reddit and Bluesky are added by Hoops to CHAOSX_SOCIAL_FEED_SOURCES.
-DEFAULT_SOURCES = "youtube:UCROJFaWEj8crJSYwb_hP-wQ=YouTube"
+# The Chaos Redux YouTube channel and Hoops' Reddit profile; Bluesky and any RSS feed are added the same way.
+DEFAULT_SOURCES = "youtube:UCROJFaWEj8crJSYwb_hP-wQ=YouTube,reddit:KlimPaskov=Reddit"
 
 FETCH_TIMEOUT_SECONDS = 20
 FEED_LIMIT = 50  # how many entries a feed may return; the backfill cap decides how many of them get posted
@@ -192,6 +193,8 @@ def feed_urls(source: Source) -> list[str]:
     # through fetch_reddit_items with an app credential instead.
     if source.platform == "bluesky":
         return [f"https://bsky.app/profile/{source.key}/rss"]
+    if source.platform == "reddit":
+        return []  # no feed URL exists any more: fetch_reddit_items reads the archive / API instead
     return [source.key]
 
 
@@ -218,6 +221,7 @@ def _fetch_for(source: Source, fetch: Fetch | None) -> Callable[[str], str]:
 
 # Reddit retired its public .rss feeds (late 2026) and answers 403/429 to anonymous clients, so posts come from the
 # API with app-only ("client_credentials") auth: a script app's client id + secret, no password, 100 req/min.
+ARCTIC_SHIFT_URL = "https://arctic-shift.photon-reddit.com/api/posts/search"
 REDDIT_TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 REDDIT_API_ROOT = "https://oauth.reddit.com"
 
@@ -253,53 +257,104 @@ def reddit_token(auth: RedditAuth, opener: Callable[..., Any] = urllib.request.u
     return token
 
 
-def parse_reddit_listing(payload: dict[str, Any], source: Source) -> list[Item]:
-    """`/user/<name>/submitted` listing -> posts only (t3); comments (t1) and self-promo-free fields are skipped."""
-    children = ((payload or {}).get("data") or {}).get("children") or []
+def _reddit_item(data: dict[str, Any], source: Source) -> Item | None:
+    """One Reddit post object (API listing or archive row) -> an Item."""
+    post_id = str(data.get("id") or "")
+    title = str(data.get("title") or "").strip()
+    permalink = str(data.get("permalink") or "")
+    if not post_id or not title or not permalink:
+        return None
+    created = data.get("created_utc")
+    published = ""
+    if isinstance(created, (int, float)):
+        published = datetime.fromtimestamp(created, timezone.utc).isoformat(timespec="seconds")
+    body = str(data.get("selftext") or "")
+    link = str(data.get("url_overridden_by_dest") or data.get("url") or "")
+    if not body and link and str(data.get("post_hint") or "") != "self":
+        body = link  # a link post: the destination is the readable bit
+    subreddit = str(data.get("subreddit_name_prefixed") or (f"r/{data['subreddit']}" if data.get("subreddit") else ""))
+    thumbnail = str(data.get("thumbnail") or "")
+    return Item(
+        source=source.id,
+        platform=source.platform,
+        item_id=post_id,
+        title=title,
+        url=f"https://www.reddit.com{permalink}" if permalink.startswith("/") else permalink,
+        published=published,
+        body=body,
+        thumbnail=thumbnail if thumbnail.startswith("http") else "",
+        extra=subreddit or source.name,
+    )
+
+
+def parse_reddit_posts(rows: list[dict[str, Any]], source: Source) -> list[Item]:
+    """Raw post objects (the archive's `data` list) -> items, skipping anything malformed."""
     items: list[Item] = []
-    for child in children:
-        if not isinstance(child, dict) or child.get("kind") != "t3":
-            continue
-        data = child.get("data") or {}
-        post_id = str(data.get("id") or "")
-        title = str(data.get("title") or "").strip()
-        permalink = str(data.get("permalink") or "")
-        if not post_id or not title or not permalink:
-            continue
-        created = data.get("created_utc")
-        published = ""
-        if isinstance(created, (int, float)):
-            published = datetime.fromtimestamp(created, timezone.utc).isoformat(timespec="seconds")
-        body = str(data.get("selftext") or "")
-        link = str(data.get("url_overridden_by_dest") or data.get("url") or "")
-        if not body and link and str(data.get("post_hint") or "") != "self":
-            body = link  # a link post: the destination is the readable bit
-        subreddit = str(data.get("subreddit_name_prefixed") or (f"r/{data['subreddit']}" if data.get("subreddit") else ""))
-        thumbnail = str(data.get("thumbnail") or "")
-        items.append(
-            Item(
-                source=source.id,
-                platform=source.platform,
-                item_id=post_id,
-                title=title,
-                url=f"https://www.reddit.com{permalink}",
-                published=published,
-                body=body,
-                thumbnail=thumbnail if thumbnail.startswith("http") else "",
-                extra=subreddit or source.name,
-            )
-        )
+    for row in rows or []:
+        if isinstance(row, dict):
+            item = _reddit_item(row, source)
+            if item is not None:
+                items.append(item)
     return items
 
 
-def fetch_reddit_items(source: Source, auth: RedditAuth, limit: int = FEED_LIMIT) -> list[Item]:
-    """A user's newest posts through the OAuth API (works from hosts Reddit blocks for scraping)."""
+def parse_reddit_listing(payload: dict[str, Any], source: Source) -> list[Item]:
+    """`/user/<name>/submitted` listing -> posts only (t3); comments (t1) and `more` nodes are skipped."""
+    children = ((payload or {}).get("data") or {}).get("children") or []
+    return parse_reddit_posts(
+        [(child.get("data") or {}) for child in children if isinstance(child, dict) and child.get("kind") == "t3"],
+        source,
+    )
+
+
+def fetch_reddit_archive(source: Source, limit: int = FEED_LIMIT, attempts: int = 3) -> list[Item]:
+    """A user's newest posts from Arctic Shift, the community Reddit archive that keeps working.
+
+    Reddit stopped issuing API apps ("Max clients have been reached") and refuses anonymous clients, so the archive
+    is the way in: it ingests new posts within minutes and needs no credential. It answers 422 "Timeout, maybe slow
+    down a bit" when it is busy, hence the retries.
+    """
+    query = urllib.parse.urlencode(
+        {"author": source.key.lstrip("u/").strip(), "limit": max(1, min(limit, 100)), "sort": "desc"}
+    )
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(2 * attempt)
+        request = urllib.request.Request(
+            f"{ARCTIC_SHIFT_URL}?{query}", headers={"User-Agent": PLATFORM_UA["reddit"], "Accept": "application/json"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+                payload = json.loads(response.read().decode("utf-8", errors="replace"))
+        except Exception as exc:
+            last_error = exc
+            continue
+        if payload.get("error"):
+            last_error = RuntimeError(str(payload["error"]))
+            continue
+        return parse_reddit_posts(payload.get("data") or [], source)
+    raise last_error or RuntimeError("the Reddit archive returned nothing")
+
+
+def fetch_reddit_api(source: Source, auth: RedditAuth, limit: int = FEED_LIMIT) -> list[Item]:
+    """A user's newest posts through the official OAuth API (only when an app credential exists)."""
     token = reddit_token(auth)
-    url = f"{REDDIT_API_ROOT}/user/{source.key}/submitted?limit={max(1, min(limit, 100))}&raw_json=1"
+    url = f"{REDDIT_API_ROOT}/user/{source.key}/posts?limit={max(1, min(limit, 100))}&raw_json=1"
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "User-Agent": auth.user_agent})
     with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
         payload = json.loads(response.read().decode("utf-8", errors="replace"))
     return parse_reddit_listing(payload, source)
+
+
+def fetch_reddit_items(source: Source, auth: RedditAuth | None = None, limit: int = FEED_LIMIT) -> list[Item]:
+    """Newest posts for a user: the archive first (no credential), the official API when one is configured."""
+    try:
+        return fetch_reddit_archive(source, limit)
+    except Exception as archive_error:
+        if auth is not None and auth.configured:
+            return fetch_reddit_api(source, auth, limit)
+        raise archive_error
 
 
 # --- parsing -------------------------------------------------------------------------------------------------
@@ -363,37 +418,6 @@ def parse_youtube(xml_text: str, source: Source) -> list[Item]:
     return items
 
 
-def parse_reddit(xml_text: str, source: Source) -> list[Item]:
-    """Reddit's user Atom feed mixes posts (``t3_``) and comments (``t1_``); only posts belong here."""
-    root = ET.fromstring(xml_text)
-    items: list[Item] = []
-    for entry in root.findall("a:entry", _ATOM):
-        entry_id = (entry.findtext("a:id", default="", namespaces=_ATOM) or "").strip()
-        if entry_id.startswith("t1_"):
-            continue  # a comment, not a post
-        link_el = entry.find("a:link", _ATOM)
-        url = str(link_el.get("href") or "") if link_el is not None else ""
-        title = clean_text(entry.findtext("a:title", default="", namespaces=_ATOM) or "")
-        if not url or not title:
-            continue
-        item_id = entry_id.split("_", 1)[1] if "_" in entry_id else url.rstrip("/").rsplit("/", 2)[-2]
-        content = entry.findtext("a:content", default="", namespaces=_ATOM) or ""
-        subreddit = _SUBREDDIT_RE.search(url)
-        items.append(
-            Item(
-                source=source.id,
-                platform=source.platform,
-                item_id=item_id,
-                title=title,
-                url=url,
-                published=_date(entry.findtext("a:updated", default="", namespaces=_ATOM) or ""),
-                body=clean_text(content),
-                extra=f"r/{subreddit.group(1)}" if subreddit else source.name,
-            )
-        )
-    return items
-
-
 def parse_rss(xml_text: str, source: Source) -> list[Item]:
     """Bluesky RSS and any generic feed: RSS 2.0 (``<item>``) and Atom (``<entry>``) both land here."""
     root = ET.fromstring(xml_text)
@@ -442,8 +466,8 @@ def _child_text(node: ET.Element, name: str) -> str:
 def parse_feed(xml_text: str, source: Source) -> list[Item]:
     if source.platform == "youtube":
         return parse_youtube(xml_text, source)
-    if source.platform == "reddit":
-        return parse_reddit(xml_text, source)
+    if source.platform == "reddit":  # handled by fetch_reddit_items; never a raw feed
+        return parse_reddit_listing(json.loads(xml_text), source)
     return parse_rss(xml_text, source)
 
 
@@ -490,14 +514,12 @@ async def poll(
             fetched: list[Item] = []
             errors: list[str] = []
             if source.platform == "reddit":
-                # Reddit retired its public .rss feeds; only an app credential still returns posts.
-                if reddit is None or not reddit.configured:
-                    fetched, errors = [], ["Reddit needs CHAOSX_REDDIT_CLIENT_ID/SECRET (public feeds are retired)"]
-                else:
-                    try:
-                        fetched = await asyncio.to_thread(reddit_fetch, source, reddit, limit)
-                    except Exception as exc:  # bad credential, rate limit, network …
-                        fetched, errors = [], [f"{type(exc).__name__}: {exc}"]
+                # Reddit retired its public .rss and stopped issuing API apps, so posts come from the community
+                # archive (with the official API as the fallback when a credential exists).
+                try:
+                    fetched = await asyncio.to_thread(reddit_fetch, source, reddit, limit)
+                except Exception as exc:  # archive busy, rate limit, network …
+                    fetched, errors = [], [f"{type(exc).__name__}: {exc}"]
             else:
                 fetcher = _fetch_for(source, fetch)
                 for url in feed_urls(source):
@@ -597,7 +619,9 @@ def render_embed(item: Item, *, body_chars: int = 400) -> dict[str, Any]:
 __all__ = [
     "DEFAULT_SOURCES",
     "RedditAuth",
+    "fetch_reddit_archive",
     "fetch_reddit_items",
+    "parse_reddit_posts",
     "parse_reddit_listing",
     "reddit_token",
     "Item",
@@ -607,7 +631,8 @@ __all__ = [
     "mark_posted",
     "pack_messages",
     "parse_feed",
-    "parse_reddit",
+    "fetch_reddit_api",
+    "parse_reddit_listing",
     "parse_rss",
     "parse_sources",
     "parse_youtube",

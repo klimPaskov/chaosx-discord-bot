@@ -68,9 +68,11 @@ def _yt_feed(*ids: str) -> str:
 def test_sources_are_config_driven_and_default_to_the_chaos_redux_channel():
     sources = social_feed.parse_sources(Settings().social_feed_sources)
     assert [(s.platform, s.key, s.name) for s in sources] == [
-        ("youtube", "UCROJFaWEj8crJSYwb_hP-wQ", "YouTube")
+        ("youtube", "UCROJFaWEj8crJSYwb_hP-wQ", "YouTube"),
+        ("reddit", "KlimPaskov", "Reddit"),
     ]
     assert social_feed.feed_urls(sources[0])[0].endswith("channel_id=UCROJFaWEj8crJSYwb_hP-wQ")
+    assert social_feed.feed_urls(sources[1]) == []  # Reddit has no feed URL any more
 
     parsed = social_feed.parse_sources(
         " youtube:UC1=YouTube , reddit:Hoops=Reddit,bluesky:hoops.bsky.social,"
@@ -134,6 +136,13 @@ REDDIT_LISTING = {
 }
 
 
+def test_reddit_posts_parse_from_archive_rows_too():
+    rows = [REDDIT_LISTING["data"]["children"][0]["data"]]
+    items = social_feed.parse_reddit_posts(rows, social_feed.Source("reddit", "KlimPaskov", "Reddit"))
+    assert [i.item_id for i in items] == ["abc123"]
+    assert items[0].url.startswith("https://www.reddit.com/r/hoi4/comments/abc123/")
+
+
 def test_reddit_listing_keeps_posts_only_and_reads_dates_and_links():
     items = social_feed.parse_reddit_listing(REDDIT_LISTING, social_feed.Source("reddit", "KlimPaskov", "Reddit"))
     assert [i.item_id for i in items] == ["abc123", "def456"]
@@ -175,39 +184,64 @@ def test_first_poll_archives_the_newest_items_then_each_item_posts_exactly_once(
     asyncio.run(run())
 
 
-def test_reddit_source_uses_the_app_credential_and_says_so_when_it_is_missing(tmp_path: Path):
+def test_reddit_source_reads_the_archive_and_reports_a_dead_archive(tmp_path: Path):
     store = Store(tmp_path / "db.sqlite")
     reddit = social_feed.Source("reddit", "KlimPaskov", "Reddit")
-    auth = social_feed.RedditAuth("id", "secret")
-    calls: list[tuple] = []
 
-    def fake_reddit(source, credentials, limit):
-        calls.append((source.key, credentials.client_id, limit))
-        return social_feed.parse_reddit_listing(REDDIT_LISTING, source)
+    def fake_archive(source, auth, limit):
+        assert source.key == "KlimPaskov"
+        return social_feed.parse_reddit_posts([child["data"] for child in REDDIT_LISTING["data"]["children"][:2]], source)
 
     async def run():
         await store.init()
-        ready, notes = await social_feed.poll(store, [reddit], None, backfill=5, reddit=auth,
-                                              reddit_fetch=fake_reddit)
+        ready, notes = await social_feed.poll(
+            store, [reddit], None, backfill=5, reddit=None, reddit_fetch=fake_archive
+        )
         assert [i.item_id for i in ready] == ["abc123", "def456"]
-        assert calls == [("KlimPaskov", "id", 50)]
-        assert not any("CH" in n for n in notes)
+        assert not any("CHAOSX" in n for n in notes)  # the archive needs no credential
 
-        # no credential configured -> one honest note, no scraping attempt, no exception
-        dead, notes = await social_feed.poll(store, [social_feed.Source("reddit", "Other", "Reddit")], None,
-                                             backfill=5, reddit=social_feed.RedditAuth("", ""),
-                                             reddit_fetch=fake_reddit)
-        assert dead == []
-        assert notes and "CHAOSX_REDDIT_CLIENT_ID" in notes[0]
+        def dead(source, auth, limit):
+            raise RuntimeError("HTTP Error 422: Unprocessable Entity")
 
-        # a bad credential is reported, and the other sources of the round still run
-        def boom(source, credentials, limit):
-            raise RuntimeError("Reddit refused the app credential: Unauthorized")
+        dead_items, dead_notes = await social_feed.poll(
+            store, [reddit], None, backfill=5, reddit=None, reddit_fetch=dead
+        )
+        assert dead_items == [] and any("422" in n for n in dead_notes)
 
-        ready2, notes2 = await social_feed.poll(store, [reddit, social_feed.Source("bluesky", "x", "Bluesky")],
-                                               lambda url, headers: BLUESKY, backfill=0, reddit=auth,
-                                               reddit_fetch=boom)
-        assert any("Unauthorized" in n for n in notes2)
+        # a broken Reddit source does not stop the others in the same round
+        ready2, _ = await social_feed.poll(
+            store, [reddit, social_feed.Source("bluesky", "x", "Bluesky")], lambda url, headers: BLUESKY,
+            backfill=0, reddit=None, reddit_fetch=dead,
+        )
+        assert all(i.platform != "reddit" for i in ready2)
+
+    asyncio.run(run())
+
+
+def test_reddit_items_prefer_the_archive_then_fall_back_to_the_api(monkeypatch):
+    source = social_feed.Source("reddit", "KlimPaskov", "Reddit")
+    calls: list[str] = []
+
+    def archive(source, limit):
+        calls.append("archive")
+        raise RuntimeError("archive is down")
+
+    def api(source, auth, limit):
+        calls.append("api")
+        return social_feed.parse_reddit_listing(REDDIT_LISTING, source)
+
+    monkeypatch.setattr(social_feed, "fetch_reddit_archive", archive)
+    monkeypatch.setattr(social_feed, "fetch_reddit_api", api)
+    # no credential: the archive failure is the answer
+    import pytest
+
+    with pytest.raises(RuntimeError):
+        social_feed.fetch_reddit_items(source, social_feed.RedditAuth("", ""))
+    assert calls == ["archive"]
+    # with a credential the official API takes over
+    items = social_feed.fetch_reddit_items(source, social_feed.RedditAuth("id", "secret"))
+    assert calls == ["archive", "archive", "api"]
+    assert [i.item_id for i in items] == ["abc123", "def456"]
 
 
 def test_backfill_zero_only_records_the_existing_archive(tmp_path: Path):
