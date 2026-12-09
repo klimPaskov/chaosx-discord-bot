@@ -630,8 +630,10 @@ class _FakeStore:
 
 
 class _FakeChannel:
-    def __init__(self) -> None:
-        self.id = 456
+    """A channel on auto-answer duty: these tests exercise the answering behaviour, so it lives where it is allowed."""
+
+    def __init__(self, channel_id: int = 1576569379028598914) -> None:
+        self.id = channel_id
         self.parent_id = None
         self.category_id = None
         self.sent: list[dict[str, Any]] = []
@@ -1058,3 +1060,65 @@ async def test_handle_auto_scan_keeps_zero_mention_messages(monkeypatch):
     assert handled is True
     assert classify_called
     assert message.replies[0]["content"] == "Model-generated auto-scan reply"
+
+
+@pytest.mark.asyncio
+async def test_unprompted_answering_only_happens_in_the_on_duty_channels(monkeypatch):
+    """Hoops, 2026-12-09: in general chat and the vibe-coding forums ChaosX must not answer people who were talking to
+    each other. Help center, issues and the banter channels keep answering; soft warnings still work everywhere."""
+    settings = Settings(discord_token="dummy", automation_reminder_channel_id=None)
+    on_duty = {
+        settings.help_center_channel_id,
+        settings.issues_channel_id,
+        *parse_channel_id_set(settings.banter_channel_ids),
+    }
+    assert on_duty  # the default list is never empty
+
+    def fake_answer(*args: Any, **kwargs: Any) -> AutoScanDecision:
+        return AutoScanDecision(
+            "answer", confidence=100, reason="grounded Chaos Redux question", question=args[0],
+            source="project_context", reference_context="Zombie Outbreak is a Chaos Redux event.",
+        )
+
+    monkeypatch.setattr("chaosx_bot.bot.classify_message", fake_answer)
+    monkeypatch.setattr("chaosx_bot.bot.generate_auto_scan_model_response", _fake_model_output)
+
+    general = _FakeMessage("What is this zombie event id?")
+    general.channel = _FakeChannel(1395459672055480344)  # 💬┃jazz-and-conversation
+    bot = _FakeBot(settings)
+    assert await handle_auto_scan(cast(Any, bot), cast(Any, general)) is False
+    assert general.replies == []
+    assert any("not an auto-answer channel" in str(event.get("reason", "")) for event in bot.store.events)
+
+    in_help = _FakeMessage("What is this zombie event id?")
+    bot2 = _FakeBot(settings)
+    assert await handle_auto_scan(cast(Any, bot2), cast(Any, in_help)) is True
+    assert in_help.replies
+
+    # A thread under an on-duty channel counts as on duty (forum/issue threads).
+    thread = _FakeMessage("What is this zombie event id?")
+    thread.channel = _FakeChannel(9000001)
+    thread.channel.parent_id = settings.help_center_channel_id
+    bot3 = _FakeBot(settings)
+    assert await handle_auto_scan(cast(Any, bot3), cast(Any, thread)) is True
+
+    # Moderation is not a chat answer: a rule break in general still gets its soft warning.
+    def fake_warning(*args: Any, **kwargs: Any) -> AutoScanDecision:
+        return AutoScanDecision("soft_warning", confidence=100, reason="spam ping", question="", source="rules")
+
+    monkeypatch.setattr("chaosx_bot.bot.classify_message", fake_warning)
+    monkeypatch.setattr("chaosx_bot.bot.generate_auto_scan_model_response", _fake_model_output)
+    spam = _FakeMessage("@everyone free nitro")
+    spam.channel = _FakeChannel(1395459672055480344)
+    bot4 = _FakeBot(settings)
+    assert await handle_auto_scan(cast(Any, bot4), cast(Any, spam)) is True
+
+
+def test_the_auto_answer_list_is_configurable():
+    settings = Settings(discord_token="dummy", auto_scan_answer_channel_ids="<#111>, 222")
+    from chaosx_bot.bot import auto_scan_answer_channels
+
+    assert auto_scan_answer_channels(settings) == {111, 222}
+    # empty config falls back to the channels that were already on duty
+    defaults = auto_scan_answer_channels(Settings(discord_token="dummy"))
+    assert defaults == {1576569379028598914, 1490285093955309850, 1396551514469699765}

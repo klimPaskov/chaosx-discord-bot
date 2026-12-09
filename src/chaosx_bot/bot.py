@@ -1130,6 +1130,28 @@ def parse_channel_id_set(value: str) -> set[int]:
     return ids
 
 
+def auto_scan_answer_channels(settings: Settings) -> set[int]:
+    """Where ChaosX may speak up uninvited (Hoops, 2026-12-09).
+
+    Automatic answers and banter belong to the channels that were put on duty for them — the help center, the issues
+    channel and the banter channels. Anywhere else (general chat, the vibe-coding forums, memes) it stays quiet unless
+    a message mentions it or replies to it, so it stops answering people who were talking to each other.
+    """
+    explicit = parse_channel_id_set(settings.auto_scan_answer_channel_ids)
+    if explicit:
+        return explicit
+    return {settings.help_center_channel_id, settings.issues_channel_id} | parse_channel_id_set(
+        settings.banter_channel_ids
+    )
+
+
+def auto_scan_answer_allowed(message: discord.Message, settings: Settings) -> bool:
+    """True when this message's channel (or the parent channel of its thread) is on the auto-answer list."""
+    allowed = auto_scan_answer_channels(settings)
+    ids = {getattr(message.channel, "id", None), getattr(message.channel, "parent_id", None)}
+    return any(isinstance(value, int) and value in allowed for value in ids)
+
+
 def auto_scan_channel_excluded(message: discord.Message, settings: Settings) -> bool:
     excluded = parse_channel_id_set(settings.auto_scan_excluded_channel_ids)
     if not excluded:
@@ -1589,6 +1611,21 @@ async def handle_auto_scan(bot: ChaosXBot, message: discord.Message) -> bool:
         await bot.store.audit(actor_id=message.author.id, guild_id=guild_id, channel_id=channel_id, command="auto scan error", summary=type(exc).__name__)
         return False
     if not decision.acted or decision.confidence < bot.settings.auto_scan_min_confidence:
+        return False
+    if decision.action in ("answer", "banter") and not auto_scan_answer_allowed(message, bot.settings):
+        # Not a soft warning, so moderation everywhere is untouched: talking to the room is only allowed on duty.
+        await record_auto_scan_event(
+            bot,
+            AutoScanDecision(
+                "shadow",
+                confidence=decision.confidence,
+                reason="channel is not an auto-answer channel",
+                question=decision.question,
+            ),
+            message,
+            bot_message_id=None,
+            response="",
+        )
         return False
 
     # A troll in cooldown gets no answer on any surface, including auto-scan (Hoops, 2026-11-05).

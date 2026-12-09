@@ -126,6 +126,12 @@ class Settings(BaseSettings):
     auto_scan_banter_limit_per_user_hour: int = Field(default=8, ge=0, le=100)
     auto_scan_notify_channel_id: Optional[int] = Field(default=None, description="Channel for auto-scan moderation notices; defaults to automation_reminder_channel_id")
     auto_scan_excluded_channel_ids: str = Field(default="", description="Comma-separated Discord channel/thread IDs ignored by auto-scan")
+    auto_scan_answer_channel_ids: str = Field(
+        default="",
+        description="Comma-separated channel/thread IDs where ChaosX may answer without being mentioned or replied "
+        "to. Empty = the channels already on duty (help center, issues, the banter channels). Everywhere else it "
+        "only speaks when a message mentions it or replies to it.",
+    )
     admin_context_message_limit: int = Field(default=120, ge=10, le=500, description="Max recent Discord messages /admin ask may fetch for explicit analysis requests")
     video_processing_enabled: bool = Field(default=True, description="Analyse video attachments and video links (sampled frames + speech transcript)")
     video_max_bytes: int = Field(default=40_000_000, ge=0, le=500_000_000, description="Max bytes of a video attachment/link to download and analyse")
