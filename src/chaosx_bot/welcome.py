@@ -58,18 +58,18 @@ def build_welcome_text(
     return f"{line.replace('{user}', f'<@{member.id}>')}"
 
 
-def build_welcome_dm(
-    member: discord.Member,
-    *,
-    known_facts: list[str] | None = None,
-) -> str:
-    """The private DM a new member gets: what this place is, what to do, and an invitation."""
+def build_welcome_dm(member: discord.Member) -> str:
+    """The private DM a new member gets: what this place is, what to do, and an invitation.
+
+    No restated profile facts here (Hoops, 2026-12-11): telling someone what they just answered in onboarding
+    reads as surveillance, not a welcome.
+    """
     name = member.display_name
     lines = [
         pick(member, DM_OPENERS).format(name=name),
         "",
-        "This server is for **agentic HOI4 modding** — Hearts of Iron IV mods built by a coding agent. Not just "
-        "focus trees and events: the whole mod, from the first file to testing it in the running game.",
+        "Most of what happens here is Hearts of Iron IV modding with a coding agent doing the heavy lifting — not "
+        "just focus trees and events, but the whole mod, from the first file to testing it in game.",
         "",
         "**The tools, and what each one does**",
         *server_map.welcome_dm_pointers(YOUTUBE_URL),
@@ -86,8 +86,6 @@ def build_welcome_dm(
         "",
         "That's the briefing. Lurk if you like, ask something when you feel like it.",
     ]
-    if known_facts and pick(member, (True, False), salt=5):
-        lines.insert(1, f"-# {known_facts[0]}")
     return "\n".join(lines).strip()
 
 

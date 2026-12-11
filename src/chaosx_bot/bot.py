@@ -4907,7 +4907,6 @@ class ChaosXBot(discord.Client):
         personalisation lives in the server's native surfaces instead (welcome screen, onboarding questions,
         Server Guide). `CHAOSX_WELCOME_PUBLIC_ANNOUNCEMENT=1` puts the themed line back if it is ever wanted.
         """
-        facts = welcome.welcome_facts(self.state, member) if getattr(self, "state", None) else []
         if self.settings.welcome_public_announcement:
             channel = member.guild.get_channel(welcome.WELCOME_CHANNEL_ID)
         else:
@@ -4931,7 +4930,7 @@ class ChaosXBot(discord.Client):
         # A member who refuses DMs simply gets no DM: the private welcome is never posted publicly instead
         # (Hoops, 2026-10-31).
         try:
-            await member.send(welcome.build_welcome_dm(member, known_facts=facts))
+            await member.send(welcome.build_welcome_dm(member))
         except discord.Forbidden as exc:
             tier_logger.info("welcome DM blocked for %s (DMs closed): %s", member.id, exc)
             try:
