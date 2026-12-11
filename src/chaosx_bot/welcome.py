@@ -68,20 +68,22 @@ def build_welcome_dm(member: discord.Member) -> str:
     lines = [
         pick(member, DM_OPENERS).format(name=name),
         "",
-        "This is the Chaos Redux server: the mod and its lore live here. A lot of what people post is Hearts of "
-        "Iron IV modding with a coding agent, which is what these tools are for.",
+        "Chaos Redux is the Hearts of Iron IV mod this server is built around. The tools here are for HOI4 modding "
+        "with a coding agent — any mod, including this one.",
         "",
         "**The tools**",
         *server_map.welcome_dm_pointers(YOUTUBE_URL),
         "",
-        f"Questions go in <#{HELP_CENTER_CHANNEL_ID}>, no need to ping anyone there. Bugs in the mod or a tool go "
-        f"to <#{ISSUES_CHANNEL_ID}> or `/issue`. Lore, balance and event ideas go in the mod channels.",
+        "**Where things go**",
+        f"- Questions — <#{HELP_CENTER_CHANNEL_ID}>. Ask anything there without mentioning me. Screenshots and "
+        "error text welcome.",
+        f"- Bugs — <#{ISSUES_CHANNEL_ID}>, or `/issue` for the mod or any tool.",
+        "- Lore, balance and event ideas — the mod channels.",
         "",
-        f"Rules are in <#{RULES_CHANNEL_ID}>: be decent, stay on topic, keep it safe.",
+        f"Rules are in <#{RULES_CHANNEL_ID}>: be decent, stay on topic, keep it safe. `/memory` shows what I "
+        "remember about you, and wipes it if you ask.",
         "",
-        "`/memory` shows what I remember about you, and wipes it if you ask. It only exists so my answers fit you.",
-        "",
-        "That's everything. Lurk if you like, or ask something.",
+        "That's it. Lurk if you like, or ask something.",
     ]
     return "\n".join(lines).strip()
 

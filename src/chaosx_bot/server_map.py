@@ -309,16 +309,16 @@ def ask_howto_text() -> str:
 def welcome_dm_pointers(youtube_url: str) -> list[str]:
     """The tool bullets of the welcome DM's workflow section."""
     return [
-        "» **HOI4 Agentic Setup** gets a mod ready for an agent and installs the rest: instructions, skills, "
+        "- **HOI4 Agentic Setup** — gets a mod ready for an agent and installs the rest: instructions, skills, "
         "subagents, an offline wiki of the game's rules, the MCP servers. Works with Claude Code, Codex, Cursor, "
         "Copilot and others.",
-        "» **Agent Tools** writes and previews focuses, events, decisions and maps (it can build a new world from "
-        "a reference image), looks up rules in the docs, fixes broken script and tunes the AI.",
-        "» **Live Tools** drives the actual game so the agent can see what it built: loads a save, fires events, "
-        "clicks through popups, runs time forward, reads the error log.",
-        "» **HOI4 Imagegen** makes the icons, event pictures, portraits, flags and counters, at the size and "
-        "format the game wants.",
-        f"» **Videos** walk the whole workflow, empty folder to a mod that runs: {youtube_url}",
+        "- **Agent Tools** — writes and previews focuses, events, decisions and maps, up to a new world built from "
+        "a reference image. Looks rules up in the docs, fixes broken script, tunes the AI.",
+        "- **Live Tools** — runs the game so the agent can see what it built: loads a save, fires events, clicks "
+        "through popups, runs time forward, reads the error log.",
+        "- **HOI4 Imagegen** — icons, event pictures, portraits, flags and counters, at the size and format the "
+        "game wants.",
+        f"- **Videos** — the workflow from an empty folder to a mod that runs: {youtube_url}",
     ]
 
 
