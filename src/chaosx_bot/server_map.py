@@ -309,16 +309,16 @@ def ask_howto_text() -> str:
 def welcome_dm_pointers(youtube_url: str) -> list[str]:
     """The tool bullets of the welcome DM's workflow section."""
     return [
-        "- **HOI4 Agentic Setup** — gets a mod ready for an agent and installs the rest: instructions, skills, "
-        "subagents, an offline wiki of the game's rules, the MCP servers. Works with Claude Code, Codex, Cursor, "
-        "Copilot and others.",
-        "- **Agent Tools** — writes and previews focuses, events, decisions and maps, up to a new world built from "
-        "a reference image. Looks rules up in the docs, fixes broken script, tunes the AI.",
-        "- **Live Tools** — runs the game so the agent can see what it built: loads a save, fires events, clicks "
-        "through popups, runs time forward, reads the error log.",
-        "- **HOI4 Imagegen** — icons, event pictures, portraits, flags and counters, at the size and format the "
-        "game wants.",
-        f"- **Videos** — the workflow from an empty folder to a mod that runs: {youtube_url}",
+        "- **HOI4 Agentic Setup** — prepares a mod for a coding agent and installs the rest: instructions, skills, "
+        "subagents, an offline wiki of the game's rules, the MCP servers. Claude Code, Codex, Cursor and Copilot "
+        "all work.",
+        "- **Agent Tools** — builds and previews focus trees, events, decisions and maps, including a new world "
+        "from a reference image. Finds the right rule in the docs, fixes broken script, tunes AI choices.",
+        "- **Live Tools** — plays the real game so the agent can see what it built: loads a save, fires events, "
+        "clicks through popups, runs time forward, reads the error log.",
+        "- **HOI4 Imagegen** — makes focus icons, event pictures, portraits, flags and counters at the size, "
+        "naming and format the game expects, then exports real DDS files.",
+        f"- **Videos** — HOI4 modding from an empty folder to a mod that runs: {youtube_url}",
     ]
 
 

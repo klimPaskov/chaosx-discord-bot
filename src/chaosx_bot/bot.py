@@ -1036,6 +1036,11 @@ def reply_resolved_to_bot(message: discord.Message, bot_user_id: int | None) -> 
 # Announcement indices used recently per welcome channel, so wording does not repeat back to back.
 _recent_announcements: dict[int, list[int]] = {}
 
+# How long a join waits for onboarding answers before the welcome DM goes out blind. The DM's shape depends on
+# those answers (a member here for the mod must not be handed a tool catalogue), and Discord grants them as
+# roles a moment after the join event, so the DM is queued rather than sent from GUILD_MEMBER_ADD (2026-12-11).
+WELCOME_ANSWER_WAIT_SECONDS: int = 180
+
 FRAGMENT_MAX_WORDS = 8
 
 
@@ -2337,6 +2342,8 @@ class ChaosXBot(discord.Client):
         super().__init__(intents=intents, allowed_mentions=safe_allowed_mentions())
         self.settings = settings
         self.help_center = help_center.HelpCenter()
+        # Welcome DMs waiting for onboarding answers, keyed by member id (see _queue_welcome).
+        self._pending_welcome: dict[int, asyncio.Task] = {}
         self.auto_issue_limiter = auto_issues.AutoIssueLimiter()
         self.tree = app_commands.CommandTree(self)
         self.store = Store(settings.db_path)
@@ -4761,7 +4768,7 @@ class ChaosXBot(discord.Client):
         if member.guild is None or int(member.guild.id) != int(self.settings.allowed_guild_id):
             return
         try:
-            await self._send_welcome(member)
+            self._queue_welcome(member)
         except Exception as exc:  # a failed greeting must never break the join handling
             tier_logger.warning("welcome failed for %s: %s", member.id, exc)
         try:
@@ -4899,6 +4906,45 @@ class ChaosXBot(discord.Client):
             if drift > 1.5:
                 tier_logger.warning("event loop stalled for %.1fs — interactions pressed then will time out", drift)
 
+    def _queue_welcome(self, member: discord.Member) -> None:
+        """Hold the welcome DM until onboarding has answered, then send one tailored DM.
+
+        The DM's shape depends on the answers: someone here for the mod gets the mod, someone here to build gets
+        the tools. Discord grants those answers as roles a moment after `GUILD_MEMBER_ADD`, so sending straight
+        from the join event would always send the blind version (Hoops, 2026-12-11: it should be dynamic and
+        personalised). `on_member_update` wakes this early when the roles land; otherwise it sends at timeout.
+        """
+        member_id = int(member.id)
+        previous = self._pending_welcome.pop(member_id, None)
+        if previous is not None:
+            previous.cancel()
+        self._pending_welcome[member_id] = asyncio.create_task(self._welcome_after_answers(member))
+
+    async def _welcome_after_answers(self, member: discord.Member) -> None:
+        deadline = time.monotonic() + WELCOME_ANSWER_WAIT_SECONDS
+        try:
+            while time.monotonic() < deadline:
+                current = self._current_member(member)
+                if welcome.answers_known(current):
+                    member = current
+                    break
+                await asyncio.sleep(5)
+            await self._send_welcome(member)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # a failed greeting must never break join handling
+            tier_logger.warning("welcome failed for %s: %s", member.id, exc)
+        finally:
+            if self._pending_welcome.get(int(member.id)) is asyncio.current_task():
+                self._pending_welcome.pop(int(member.id), None)
+
+    def _current_member(self, member: discord.Member) -> discord.Member:
+        """The live cached member, so role changes made after the join event are visible."""
+        guild = getattr(member, "guild", None)
+        get_member = getattr(guild, "get_member", None)
+        fresh = get_member(int(member.id)) if get_member else None
+        return fresh or member
+
     async def _send_welcome(self, member: discord.Member) -> None:
         """DM the new member; the public arrival message is Discord's own join notice.
 
@@ -4956,6 +5002,14 @@ class ChaosXBot(discord.Client):
             return
         tracked = set(welcome.SKILL_ROLES) | set(welcome.INTEREST_ROLES)
         if added & tracked:
+            pending = self._pending_welcome.pop(int(after.id), None)
+            if pending is not None:
+                # Their answers just landed: send the welcome written for them now, not at the timeout.
+                pending.cancel()
+                try:
+                    await self._send_welcome(after)
+                except Exception as exc:
+                    tier_logger.warning("welcome failed for %s: %s", after.id, exc)
             try:
                 await self._welcome_personal(after)
             except Exception as exc:

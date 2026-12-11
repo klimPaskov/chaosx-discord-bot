@@ -21,6 +21,8 @@ RULES_CHANNEL_ID = server_map.RULES.id
 INTRO_CHANNEL_ID = server_map.INTRODUCTIONS.id
 WELCOME_CHANNEL_ID = server_map.WELCOME.id
 ISSUES_CHANNEL_ID = server_map.ISSUES.id
+LORE_CHANNEL_ID = server_map.LORE.id
+UPDATES_CHANNEL_ID = server_map.UPDATES.id
 HELP_CENTER_CHANNEL_ID = server_map.HELP_CENTER.id
 YOUTUBE_URL = "https://www.youtube.com/@ChaosRedux"
 
@@ -58,27 +60,45 @@ def build_welcome_text(
     return f"{line.replace('{user}', f'<@{member.id}>')}"
 
 
+def _role_names(member: discord.Member) -> set[str]:
+    return {role.name for role in getattr(member, "roles", []) or []}
+
+
 def build_welcome_dm(member: discord.Member) -> str:
     """The private DM a new member gets: what this place is, what to do, and an invitation.
 
-    No restated profile facts here (Hoops, 2026-12-11): telling someone what they just answered in onboarding
-    reads as surveillance, not a welcome.
+    Shape follows what onboarding said (Hoops, 2026-12-11): the tool list is for people who said they want to
+    mod; someone here for the mod gets the mod. No restated profile facts — telling someone what they just
+    answered reads as surveillance, not a welcome.
     """
     name = member.display_name
     lines = [
         pick(member, DM_OPENERS).format(name=name),
         "",
-        "Chaos Redux is the Hearts of Iron IV mod this server is built around. The tools here are for HOI4 modding "
-        "with a coding agent — any mod, including this one.",
+        "Chaos Redux is a Hearts of Iron IV mod in development.",
         "",
-        "**The tools**",
-        *server_map.welcome_dm_pointers(YOUTUBE_URL),
-        "",
-        "**Where things go**",
-        f"- Questions — <#{HELP_CENTER_CHANNEL_ID}>. Ask anything there without mentioning me. Screenshots and "
-        "error text welcome.",
-        f"- Bugs — <#{ISSUES_CHANNEL_ID}>, or `/issue` for the mod or any tool.",
-        "- Lore, balance and event ideas — the mod channels.",
+    ]
+    if here_for_the_mod(member):
+        lines += [
+            "**The mod**",
+            f"- **<#{UPDATES_CHANNEL_ID}>** — devlogs and releases.",
+            f"- **<#{LORE_CHANNEL_ID}>** — lore and event ideas.",
+            f"- **<#{ISSUES_CHANNEL_ID}>** — bugs, or `/issue`.",
+            "",
+            f"Modding it with a coding agent is the other half of this server: HOI4 Agentic Setup, Agent Tools "
+            f"and Live Tools. <#{HELP_CENTER_CHANNEL_ID}> has the setup answers if you ever want them.",
+        ]
+    else:
+        lines += [
+            "**The tools**",
+            *server_map.welcome_dm_pointers(YOUTUBE_URL),
+            "",
+            "**Where things go**",
+            f"- **<#{HELP_CENTER_CHANNEL_ID}>** — the help center. Ask anything there without mentioning me.",
+            f"- **<#{ISSUES_CHANNEL_ID}>** — bugs in the mod or any tool, or `/issue`.",
+            f"- **<#{LORE_CHANNEL_ID}>** — lore, balance and event ideas.",
+        ]
+    lines += [
         "",
         f"Rules are in <#{RULES_CHANNEL_ID}>: be decent, stay on topic, keep it safe. `/memory` shows what I "
         "remember about you, and wipes it if you ask.",
@@ -401,6 +421,28 @@ INTEREST_ROLES = {
         "Interested in modding jams",
     ),
 }
+
+
+# Roles that say the member came here to build, and roles that say they came for the mod itself. Someone who
+# picked only the mod gets a welcome about the mod, not a tool catalogue pushed at them (Hoops, 2026-12-11).
+TOOL_ROLES = frozenset(SKILL_ROLES) | {"Interest · Modding", "Interest · Testing", "Interest · Modding jams"}
+MOD_ROLES = frozenset({"Interest · Mods", "Interest · Lore"})
+
+
+def wants_the_tools(member: discord.Member) -> bool:
+    """True when onboarding says they are here to mod, not only to play and read."""
+    return bool(_role_names(member) & TOOL_ROLES)
+
+
+def here_for_the_mod(member: discord.Member) -> bool:
+    """True when onboarding says the mod is the draw and the modding is not."""
+    names = _role_names(member)
+    return bool(names & MOD_ROLES) and not wants_the_tools(member)
+
+
+def answers_known(member: discord.Member) -> bool:
+    """Whether onboarding has granted anything the welcome can be written for."""
+    return bool(_role_names(member) & (TOOL_ROLES | MOD_ROLES))
 
 
 def onboarding_answers(member: discord.Member) -> dict[str, list[str]]:

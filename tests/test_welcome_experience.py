@@ -166,3 +166,61 @@ def test_themed_line_comes_back_only_when_the_flag_is_on():
     _send(_welcome_bot(public=True), member)
     assert len(_MEMBER_CHANNEL.sent) == 1
     assert f"<@{member.id}>" in _MEMBER_CHANNEL.sent[0]
+
+
+# --- the DM follows what onboarding said (Hoops, 2026-12-11) -------------------------------------
+
+def _member_with(*role_names: str) -> FakeMember:
+    from types import SimpleNamespace
+
+    member = FakeMember()
+    member.roles = [SimpleNamespace(name=name) for name in role_names]
+    return member
+
+
+def test_mod_only_member_gets_the_mod_not_a_tool_catalogue():
+    text = welcome.build_welcome_dm(_member_with("Interest · Mods"))
+    assert "**The mod**" in text
+    for line in welcome.server_map.welcome_dm_pointers(welcome.YOUTUBE_URL):
+        assert line not in text, "a mod-only member must not get the tool catalogue"
+    assert "Agent Tools" in text, "the tools are still named once, not listed"
+    assert len(text) < 1800
+
+
+def test_modder_keeps_the_tool_catalogue():
+    text = welcome.build_welcome_dm(_member_with("Interest · Modding"))
+    for line in welcome.server_map.welcome_dm_pointers(welcome.YOUTUBE_URL):
+        assert line in text
+    assert "**The mod**" not in text
+    assert len(text) < 1800
+
+
+def test_a_skill_answer_also_means_tools_not_the_mod_only_shape():
+    assert welcome.wants_the_tools(_member_with("Skill · New to modding"))
+    assert welcome.here_for_the_mod(_member_with("Skill · New to modding", "Interest · Mods")) is False
+
+
+def test_welcome_dm_is_queued_until_onboarding_answers():
+    import asyncio
+    from types import SimpleNamespace
+
+    from chaosx_bot import bot as bot_module
+
+    sent: list[FakeMember] = []
+
+    async def record(member):
+        sent.append(member)
+
+    fake = SimpleNamespace(
+        _pending_welcome={},
+        _send_welcome=record,
+        _current_member=lambda member: member,
+    )
+    member = FakeMember()
+    original = bot_module.WELCOME_ANSWER_WAIT_SECONDS
+    bot_module.WELCOME_ANSWER_WAIT_SECONDS = 0
+    try:
+        asyncio.run(bot_module.ChaosXBot._welcome_after_answers(fake, member))
+    finally:
+        bot_module.WELCOME_ANSWER_WAIT_SECONDS = original
+    assert sent == [member], "the DM is sent once the wait ends, and only once"
