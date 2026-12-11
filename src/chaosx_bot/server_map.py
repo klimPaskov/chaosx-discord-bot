@@ -307,18 +307,18 @@ def ask_howto_text() -> str:
 
 
 def welcome_dm_pointers(youtube_url: str) -> list[str]:
-    """The "What people do here" bullets of the welcome DM."""
-    hc = mention(HELP_CENTER)
+    """The tool bullets of the welcome DM's workflow section."""
     return [
-        f"» Learn the agentic HOI4 modding workflow — how to set up a coding agent on a mod and what it can do. {youtube_url}",
-        f"» Ask anything in {hc} — the tools, the workflow, the mod or the server. ChaosX, the "
-        "server's bot, answers every question there without a mention; screenshots and error text welcome.",
-        "» Share what you are building, or borrow ideas from what others share — the event ideas forum and the "
-        "vibe-coding channels are where that happens. Want the modding jams? Pick **Modding jams** in Channels & Roles.",
-        f"» Something broken? Ask in {hc} first; confirmed bugs go to GitHub with `/issue` "
-        f"(see {mention(ISSUES)}).",
-        f"» Say who you are in {mention(INTRODUCTIONS)} if you want to be known here. Every channel is listed in "
-        f"{mention(INFO)}.",
+        "» **HOI4 Agentic Setup** — prepares a mod for AI work and installs the kit: instructions, skills, "
+        "specialist subagents, an offline wiki of the game's rules and the MCP servers, into Claude Code, Codex, "
+        "Cursor, Copilot and other clients.",
+        "» **Agent Tools** — builds and previews focus trees, events, decisions and maps, even a new world from a "
+        "reference image; finds the right rule in the docs, fixes broken script, balances AI choices.",
+        "» **Live Tools** — runs the actual game so the agent can test what it wrote: loads a save, fires events, "
+        "answers popups, advances time, plays campaigns, reads the error log.",
+        "» **HOI4 Imagegen** — focus icons, event pictures, portraits, flags and counters, at the exact size, "
+        "naming and format the game expects, checked against vanilla art.",
+        f"» **Videos** — the whole workflow, empty mod folder to a mod that runs: {youtube_url}",
     ]
 
 

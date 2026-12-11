@@ -68,20 +68,23 @@ def build_welcome_dm(
     lines = [
         pick(member, DM_OPENERS).format(name=name),
         "",
-        "This is the community around **Chaos Redux**, a Hearts of Iron IV mod — plus the wider craft of making "
-        "HOI4 mods with AI: focus trees, events, decisions, maps, portraits, 3D models, and code that checks its "
-        "own work.",
+        "This server is for **agentic HOI4 modding** — Hearts of Iron IV mods built by a coding agent. Not just "
+        "focus trees and events: the whole mod, from the first file to testing it in the running game.",
         "",
-        "**What people do here**",
+        "**The tools, and what each one does**",
         *server_map.welcome_dm_pointers(YOUTUBE_URL),
         "",
-        f"**The only rule that matters up front** — the numbered rules are in <#{RULES_CHANNEL_ID}>, and they are "
-        "short: be decent, stay roughly on topic, keep it safe.",
+        "**Chaos Redux** is the mod all of this is built and tested on; its lore, balance and event ideas live in "
+        f"the mod channels. Confirmed bugs go to GitHub with `/issue` (see <#{ISSUES_CHANNEL_ID}>), anything else "
+        f"to <#{HELP_CENTER_CHANNEL_ID}> — no mention needed.",
         "",
-        "**Your privacy.** ChaosX keeps a short profile of what you talk about here so its answers fit you better. "
-        "`/memory` shows exactly what it has and wipes it on request. Anything you say in DMs stays out of the server.",
+        f"**The only rule that matters up front** — the numbered rules in <#{RULES_CHANNEL_ID}> are short: be "
+        "decent, stay on topic, keep it safe.",
         "",
-        "That's the whole briefing. Look around, lurk if you like, and ask something when you feel like it.",
+        "**Your privacy.** ChaosX keeps a short profile of what you talk about here so its answers fit you "
+        "better. `/memory` shows it and wipes it on request.",
+        "",
+        "That's the briefing. Lurk if you like, ask something when you feel like it.",
     ]
     if known_facts and pick(member, (True, False), salt=5):
         lines.insert(1, f"-# {known_facts[0]}")
