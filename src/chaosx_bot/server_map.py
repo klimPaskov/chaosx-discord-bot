@@ -310,14 +310,14 @@ def welcome_dm_pointers(youtube_url: str) -> list[str]:
     """The tool bullets of the welcome DM's workflow section."""
     return [
         "» **HOI4 Agentic Setup** — prepares a mod for AI work and installs the kit: instructions, skills, "
-        "specialist subagents, an offline wiki of the game's rules and the MCP servers, into Claude Code, Codex, "
+        "subagents, an offline wiki of the game's rules and the MCP servers, into Claude Code, Codex, "
         "Cursor, Copilot and other clients.",
         "» **Agent Tools** — builds and previews focus trees, events, decisions and maps, even a new world from a "
         "reference image; finds the right rule in the docs, fixes broken script, balances AI choices.",
         "» **Live Tools** — runs the actual game so the agent can test what it wrote: loads a save, fires events, "
         "answers popups, advances time, plays campaigns, reads the error log.",
         "» **HOI4 Imagegen** — focus icons, event pictures, portraits, flags and counters, at the exact size, "
-        "naming and format the game expects, checked against vanilla art.",
+        "naming and format the game expects, checked against vanilla.",
         f"» **Videos** — the whole workflow, empty mod folder to a mod that runs: {youtube_url}",
     ]
 

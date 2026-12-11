@@ -68,15 +68,15 @@ def build_welcome_dm(member: discord.Member) -> str:
     lines = [
         pick(member, DM_OPENERS).format(name=name),
         "",
-        "Most of what happens here is Hearts of Iron IV modding with a coding agent doing the heavy lifting — not "
-        "just focus trees and events, but the whole mod, from the first file to testing it in game.",
+        "Chaos Redux is the mod this server is named after — its lore, balance and submods live here — and a lot "
+        "of what gets built here goes further: Hearts of Iron IV modding with a coding agent, not just focus "
+        "trees and events, but the whole mod from the first file to testing it in game.",
         "",
-        "**The tools, and what each one does**",
+        "**The tools, and what each does**",
         *server_map.welcome_dm_pointers(YOUTUBE_URL),
         "",
-        "**Chaos Redux** is the mod all of this is built and tested on; its lore, balance and event ideas live in "
-        f"the mod channels. Confirmed bugs go to GitHub with `/issue` (see <#{ISSUES_CHANNEL_ID}>), anything else "
-        f"to <#{HELP_CENTER_CHANNEL_ID}> — no mention needed.",
+        f"Bugs in the mod or a tool go to GitHub with `/issue` (see <#{ISSUES_CHANNEL_ID}>); anything else to "
+        f"<#{HELP_CENTER_CHANNEL_ID}> — no mention needed. The mod channels are for lore, balance and event ideas.",
         "",
         f"**The only rule that matters up front** — the numbered rules in <#{RULES_CHANNEL_ID}> are short: be "
         "decent, stay on topic, keep it safe.",
@@ -84,7 +84,7 @@ def build_welcome_dm(member: discord.Member) -> str:
         "**Your privacy.** ChaosX keeps a short profile of what you talk about here so its answers fit you "
         "better. `/memory` shows it and wipes it on request.",
         "",
-        "That's the briefing. Lurk if you like, ask something when you feel like it.",
+        "That's the briefing. Lurk, or ask something when you feel like it.",
     ]
     return "\n".join(lines).strip()
 
